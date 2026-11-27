@@ -1,8 +1,10 @@
 import { useCallback, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, createAdmin, createAgent } from "../lib/api";
 import { useDemoSession } from "../lib/session-context";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { PageMembershipManager } from "./page-membership-manager";
 import {
   TemporaryCredentialsDialog,
   type TemporaryCredentials,
@@ -19,6 +21,7 @@ function describeError(error: unknown, fallback: string) {
 
 export function TeamPage() {
   const { user, isDemo } = useDemoSession();
+  const queryClient = useQueryClient();
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
   const [pending, setPending] = useState<"agent" | "admin" | null>(null);
   const [agentError, setAgentError] = useState("");
@@ -42,6 +45,7 @@ export function TeamPage() {
     setPending("agent");
     try {
       const result = await createAgent({ username });
+      await queryClient.invalidateQueries({ queryKey: ["agents"] });
       form.reset();
       setCreatedAccount({ accountType: "agent", credentials: result.credentials });
     } catch (error) {
@@ -147,6 +151,8 @@ export function TeamPage() {
           </Card>
         )}
       </div>
+
+      <PageMembershipManager />
 
       {createdAccount && (
         <TemporaryCredentialsDialog

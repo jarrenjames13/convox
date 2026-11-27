@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/app-shell";
 import { AccountPage } from "./components/account-page";
+import { FacebookPagesSettingsPage } from "./components/facebook-pages-settings";
 import { InboxPreview } from "./components/inbox-preview";
 import { TeamPage } from "./components/team-page";
 import {
@@ -92,28 +93,6 @@ const PAGE_CONTENT: Record<
       },
     ],
   },
-  pages: {
-    eyebrow: "Super Admin settings",
-    title: "Facebook Pages",
-    description:
-      "Configure Page connections, history cutoffs, and import health.",
-    roles: ["SUPER_ADMIN"],
-    features: [
-      {
-        title: "Server-side credentials",
-        description:
-          "Page tokens remain in the backend and never appear in browser responses.",
-      },
-      {
-        title: "Import start date",
-        description: "Review the effective date and time zone before saving.",
-      },
-      {
-        title: "Connection health",
-        description: "Monitor status and the most recent successful sync.",
-      },
-    ],
-  },
 };
 
 function SessionGate() {
@@ -201,7 +180,11 @@ function AppRoutes() {
           />
           <Route
             path="settings/pages"
-            element={<ContentPage pageKey="pages" />}
+            element={
+              <RoleGate roles={["SUPER_ADMIN"]}>
+                <FacebookPagesSettingsPage />
+              </RoleGate>
+            }
           />
           <Route
             path="settings/account"

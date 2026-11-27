@@ -198,10 +198,58 @@ export interface FacebookPageSummaryResponseDto {
 
 export type FacebookPageListResponseDto = FacebookPageSummaryResponseDto[];
 
+export type PageConnectionStatus =
+  | 'UNCONFIGURED'
+  | 'UNCHECKED'
+  | 'HEALTHY'
+  | 'UNHEALTHY';
+
+/** Page configuration returned only to Super Admin settings. Never includes the Page token. */
+export interface PageConfigurationResponseDto extends FacebookPageSummaryResponseDto {
+  conversationStartDate: string | null;
+  timeZone: string;
+  cutoffAt: ISODateTime | null;
+  hasCredentials: boolean;
+  connectionStatus: PageConnectionStatus;
+  lastConnectionCheckAt: ISODateTime | null;
+  lastSyncAt: ISODateTime | null;
+  backfillPending: boolean;
+}
+
+export type PageConfigurationListResponseDto = PageConfigurationResponseDto[];
+
+export interface PageConnectionCheckResponseDto {
+  page: PageConfigurationResponseDto;
+  verified: boolean;
+  message: string;
+}
+
+export interface CreatePageConfigurationDto {
+  metaPageId: string;
+  name: string;
+  category?: string;
+  conversationStartDate: string;
+  timeZone: string;
+  accessToken: string;
+}
+
+export interface UpdatePageConfigurationDto {
+  name?: string;
+  category?: string;
+  conversationStartDate?: string;
+  timeZone?: string;
+  accessToken?: string;
+  confirmBackfill?: boolean;
+}
+
+export interface SetPageActiveDto {
+  isActive: boolean;
+}
+
 export interface PageAgentUserResponseDto {
   id: UUID;
-  email: string;
-  fullName: string;
+  email: string | null;
+  fullName: string | null;
   isActive: boolean;
 }
 

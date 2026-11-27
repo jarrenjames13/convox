@@ -2,18 +2,30 @@ import type {
   ApiErrorCode,
   ApiErrorResponseDto,
   AuthTokenResponseDto,
+  AgentListResponseDto,
+  AssignPageAgentDto,
   CompleteOnboardingDto,
+  CreatePageConfigurationDto,
   CreateAdminDto,
   CreateAdminResponseDto,
   CreateAgentDto,
   CreateAgentResponseDto,
   CreateFirstSuperAdminDto,
+  FacebookPageListResponseDto,
   FirstSuperAdminCredentialsResponseDto,
   FacebookLinkStatusResponseDto,
   FacebookOAuthStartResponseDto,
   FacebookSessionTicketDto,
   LoginDto,
+  PageAgentMembershipListResponseDto,
+  PageAgentRemovalResultDto,
+  PageConnectionCheckResponseDto,
+  PageAgentMembershipResultDto,
+  PageConfigurationListResponseDto,
+  PageConfigurationResponseDto,
+  SetPageActiveDto,
   SeedStatusResponseDto,
+  UpdatePageConfigurationDto,
 } from "../types/api";
 
 export type ApiErrorPayload = ApiErrorResponseDto["error"];
@@ -151,6 +163,72 @@ export function createAdmin(input: CreateAdminDto) {
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export function getFacebookPages() {
+  return apiRequest<FacebookPageListResponseDto>("/pages");
+}
+
+export function getPageConfigurations() {
+  return apiRequest<PageConfigurationListResponseDto>("/pages/config");
+}
+
+export function createPageConfiguration(input: CreatePageConfigurationDto) {
+  return apiRequest<PageConfigurationResponseDto>("/pages", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updatePageConfiguration(
+  pageId: string,
+  input: UpdatePageConfigurationDto,
+) {
+  return apiRequest<PageConfigurationResponseDto>(
+    `/pages/${encodeURIComponent(pageId)}`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function checkPageConnection(pageId: string) {
+  return apiRequest<PageConnectionCheckResponseDto>(
+    `/pages/${encodeURIComponent(pageId)}/connection-check`,
+    { method: "POST" },
+  );
+}
+
+export function setPageActive(pageId: string, input: SetPageActiveDto) {
+  return apiRequest<PageConfigurationResponseDto>(
+    `/pages/${encodeURIComponent(pageId)}/active`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function getAgents() {
+  return apiRequest<AgentListResponseDto>("/agents");
+}
+
+export function getPageAgentMemberships(pageId: string) {
+  return apiRequest<PageAgentMembershipListResponseDto>(
+    `/pages/${encodeURIComponent(pageId)}/agents`,
+  );
+}
+
+export function addPageAgentMembership(
+  pageId: string,
+  input: AssignPageAgentDto,
+) {
+  return apiRequest<PageAgentMembershipResultDto>(
+    `/pages/${encodeURIComponent(pageId)}/agents`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function removePageAgentMembership(pageId: string, agentId: string) {
+  return apiRequest<PageAgentRemovalResultDto>(
+    `/pages/${encodeURIComponent(pageId)}/agents/${encodeURIComponent(agentId)}`,
+    { method: "DELETE" },
+  );
 }
 
 export function revokeRefreshToken(refreshToken: string) {
