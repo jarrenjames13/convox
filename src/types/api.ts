@@ -1,0 +1,314 @@
+/**
+ * Browser response models aligned with convox_be/docs/api/openapi.json.
+ * Keep API DTOs separate from view-only models; refresh these definitions when the
+ * backend publishes an updated contract.
+ */
+
+export type UUID = string;
+export type ISODateTime = string;
+
+export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'AGENT';
+export type PresenceStatus = 'ONLINE' | 'BUSY' | 'AWAY' | 'OFFLINE';
+export type ConversationStatus =
+  | 'UNASSIGNED'
+  | 'ASSIGNED'
+  | 'IN_PROGRESS'
+  | 'WAITING_CUSTOMER'
+  | 'RESOLVED'
+  | 'CLOSED';
+export type MessageDirection = 'INBOUND' | 'OUTBOUND';
+export type MessageType = 'TEXT' | 'IMAGE' | 'VIDEO' | 'AUDIO' | 'FILE' | 'STICKER' | 'OTHER';
+export type MessageSenderType = 'CUSTOMER' | 'AGENT' | 'PAGE';
+export type AssignmentType = 'ROUND_ROBIN' | 'MANUAL' | 'TRANSFER' | 'AUTO_REASSIGN' | 'REOPEN';
+
+export type ApiErrorCode =
+  | 'AGENT_NOT_ASSIGNED_TO_PAGE'
+  | 'AGENT_NOT_FOUND'
+  | 'CONVERSATION_ALREADY_RESOLVED'
+  | 'CONVERSATION_NOT_ASSIGNED'
+  | 'CONVERSATION_NOT_FOUND'
+  | 'EMAIL_ALREADY_EXISTS'
+  | 'FACEBOOK_PAGE_NOT_CONFIGURED'
+  | 'FACEBOOK_PAGE_NOT_FOUND'
+  | 'FACEBOOK_SEND_FAILED'
+  | 'FACEBOOK_WEBHOOK_SIGNATURE_INVALID'
+  | 'FACEBOOK_WEBHOOK_VERIFICATION_FAILED'
+  | 'FORBIDDEN'
+  | 'INTERNAL_SERVER_ERROR'
+  | 'INVALID_CONVERSATION_STATUS_TRANSITION'
+  | 'INVALID_MESSAGE_CURSOR'
+  | 'INVALID_META_WEBHOOK_PAYLOAD'
+  | 'NOT_FOUND'
+  | 'RATE_LIMITED'
+  | 'REFRESH_TOKEN_REUSED'
+  | 'SERVICE_NOT_READY'
+  | 'SERVICE_UNAVAILABLE'
+  | 'UNAUTHORIZED'
+  | 'UPSTREAM_ERROR'
+  | 'USER_NOT_FOUND'
+  | 'VALIDATION_ERROR';
+
+export interface LoginDto {
+  email: string;
+  password: string;
+}
+
+export interface RefreshTokenDto {
+  refreshToken: string;
+}
+
+export interface AuthIdentityResponseDto {
+  id: UUID;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  isActive: boolean;
+}
+
+export interface AuthTokenResponseDto {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: 'Bearer';
+  expiresIn: number;
+  user: AuthIdentityResponseDto;
+}
+
+export type LoginResponseDto = AuthTokenResponseDto;
+export type RefreshTokenResponseDto = AuthTokenResponseDto;
+export type AuthSessionResponseDto = AuthTokenResponseDto;
+
+export interface AuthMeResponseDto {
+  user: AuthIdentityResponseDto;
+}
+
+export interface ApiErrorDto {
+  code: ApiErrorCode;
+  message: string;
+  details: Record<string, unknown> | null;
+}
+
+export interface ApiErrorResponseDto {
+  error: ApiErrorDto;
+}
+
+export interface AgentUserSummaryDto {
+  id: UUID;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  isActive: boolean;
+}
+
+export interface AgentSummaryResponseDto {
+  userId: UUID;
+  presenceStatus: PresenceStatus;
+  acceptingConversations: boolean;
+  maxActiveConversations: number;
+  lastSeenAt: ISODateTime | null;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+  user: AgentUserSummaryDto;
+}
+
+export type AgentListResponseDto = AgentSummaryResponseDto[];
+
+export interface CreateAgentDto {
+  email: string;
+  fullName: string;
+  password: string;
+  maxActiveConversations?: number;
+}
+
+export interface SetPresenceDto {
+  presenceStatus: PresenceStatus;
+  acceptingConversations: boolean;
+}
+
+export interface UpdateAgentDto {
+  fullName?: string;
+  maxActiveConversations?: number;
+}
+
+export interface SetAgentStatusDto {
+  isActive: boolean;
+}
+
+export interface FacebookPageSummaryResponseDto {
+  id: UUID;
+  metaPageId: string;
+  name: string;
+  category: string | null;
+  isActive: boolean;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+export type FacebookPageListResponseDto = FacebookPageSummaryResponseDto[];
+
+export interface PageAgentUserResponseDto {
+  id: UUID;
+  email: string;
+  fullName: string;
+  isActive: boolean;
+}
+
+export interface PageAgentProfileResponseDto {
+  presenceStatus: PresenceStatus;
+  acceptingConversations: boolean;
+  maxActiveConversations: number;
+  user: PageAgentUserResponseDto;
+}
+
+export interface PageAgentMembershipResponseDto {
+  pageId: UUID;
+  agentId: UUID;
+  isEnabled: boolean;
+  maxActiveConversations: number | null;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+  agent: PageAgentProfileResponseDto;
+}
+
+export type PageAgentMembershipListResponseDto = PageAgentMembershipResponseDto[];
+
+export interface AssignPageAgentDto {
+  agentId: UUID;
+  maxActiveConversations?: number;
+}
+
+export interface PageAgentMembershipResultDto {
+  pageId: UUID;
+  agentId: UUID;
+  isEnabled: boolean;
+}
+
+export interface PageAgentRemovalResultDto {
+  pageId: UUID;
+  agentId: UUID;
+  removed: true;
+}
+
+export interface ConversationContactResponseDto {
+  id: UUID;
+  displayName: string | null;
+  profilePictureUrl: string | null;
+}
+
+export interface ConversationPageResponseDto {
+  id: UUID;
+  name: string;
+}
+
+export interface ConversationAgentResponseDto {
+  id: UUID;
+  fullName: string;
+  role: UserRole;
+}
+
+export interface ConversationMessagePreviewResponseDto {
+  id: UUID;
+  direction: MessageDirection;
+  messageType: MessageType;
+  content: string | null;
+  sentAt: ISODateTime;
+}
+
+export interface ConversationCoreResponseDto {
+  id: UUID;
+  pageId: UUID;
+  contactId: UUID;
+  metaConversationId: string | null;
+  assignedAgentId: UUID | null;
+  status: ConversationStatus;
+  assignedAt: ISODateTime | null;
+  openedAt: ISODateTime;
+  firstResponseAt: ISODateTime | null;
+  lastMessageAt: ISODateTime | null;
+  resolvedAt: ISODateTime | null;
+  closedAt: ISODateTime | null;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+  contact: ConversationContactResponseDto;
+  page: ConversationPageResponseDto;
+  assignedAgent: ConversationAgentResponseDto | null;
+}
+
+export interface ConversationSummaryResponseDto extends ConversationCoreResponseDto {
+  messages: ConversationMessagePreviewResponseDto[];
+}
+
+export interface ConversationListResponseDto {
+  items: ConversationSummaryResponseDto[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface ConversationMessageResponseDto {
+  id: UUID;
+  conversationId: UUID;
+  direction: MessageDirection;
+  senderType: MessageSenderType;
+  senderId: UUID | null;
+  messageType: MessageType;
+  content: string | null;
+  metadata: Record<string, unknown> | null;
+  sentAt: ISODateTime;
+  deliveredAt: ISODateTime | null;
+  readAt: ISODateTime | null;
+  createdAt: ISODateTime;
+}
+
+export interface ConversationMessageListResponseDto {
+  items: ConversationMessageResponseDto[];
+  nextCursor: UUID | null;
+}
+
+export interface ConversationAssignmentAgentResponseDto {
+  id: UUID;
+  fullName: string;
+}
+
+export interface ConversationAssignmentResponseDto {
+  id: UUID;
+  conversationId: UUID;
+  fromAgentId: UUID | null;
+  toAgentId: UUID;
+  assignmentType: AssignmentType;
+  assignedByUserId: UUID | null;
+  reason: string | null;
+  createdAt: ISODateTime;
+  fromAgent: ConversationAssignmentAgentResponseDto | null;
+  toAgent: ConversationAssignmentAgentResponseDto;
+  assignedBy: ConversationAssignmentAgentResponseDto | null;
+}
+
+export interface ConversationDetailResponseDto extends ConversationCoreResponseDto {
+  assignments: ConversationAssignmentResponseDto[];
+}
+
+export interface SendMessageDto {
+  text: string;
+}
+
+export interface SendConversationMessageResponseDto {
+  message: ConversationMessageResponseDto;
+}
+
+export interface AssignConversationDto {
+  agentId: UUID;
+  reason?: string;
+}
+
+export interface AssignmentOutcomeResponseDto {
+  status: 'assigned' | 'unchanged';
+  conversationId: UUID;
+  pageId: UUID;
+  fromAgentId: UUID | null;
+  toAgentId: UUID;
+  assignmentType?: AssignmentType;
+}
+
+export interface ChangeConversationStatusDto {
+  status: ConversationStatus;
+}
