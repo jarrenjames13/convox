@@ -5,6 +5,9 @@ import type {
   AgentListResponseDto,
   AssignPageAgentDto,
   CompleteOnboardingDto,
+  ConversationDetailResponseDto,
+  ConversationListResponseDto,
+  ConversationMessageListResponseDto,
   CreatePageConfigurationDto,
   CreateAdminDto,
   CreateAdminResponseDto,
@@ -17,12 +20,19 @@ import type {
   FacebookOAuthStartResponseDto,
   FacebookSessionTicketDto,
   LoginDto,
+  ListConversationMessagesQueryDto,
+  ListConversationsQueryDto,
   PageAgentMembershipListResponseDto,
   PageAgentRemovalResultDto,
   PageConnectionCheckResponseDto,
   PageAgentMembershipResultDto,
+  PageHistorySyncMode,
+  PageHistorySyncRunListResponseDto,
+  PageHistorySyncRunResponseDto,
   PageConfigurationListResponseDto,
   PageConfigurationResponseDto,
+  WebhookReceiptFailureListResponseDto,
+  WebhookReceiptReplayResponseDto,
   SetPageActiveDto,
   SeedStatusResponseDto,
   UpdatePageConfigurationDto,
@@ -204,6 +214,39 @@ export function setPageActive(pageId: string, input: SetPageActiveDto) {
   );
 }
 
+export function getPageHistorySyncRuns(pageId: string) {
+  return apiRequest<PageHistorySyncRunListResponseDto>(
+    `/pages/${encodeURIComponent(pageId)}/sync-runs`,
+  );
+}
+
+export function requestPageHistorySync(pageId: string, mode: PageHistorySyncMode) {
+  return apiRequest<PageHistorySyncRunResponseDto>(
+    `/pages/${encodeURIComponent(pageId)}/sync`,
+    { method: "POST", body: JSON.stringify({ mode }) },
+  );
+}
+
+export function replayPageHistorySyncRun(pageId: string, runId: string) {
+  return apiRequest<PageHistorySyncRunResponseDto>(
+    `/pages/${encodeURIComponent(pageId)}/sync-runs/${encodeURIComponent(runId)}/replay`,
+    { method: "POST" },
+  );
+}
+
+export function getPageWebhookFailures(pageId: string) {
+  return apiRequest<WebhookReceiptFailureListResponseDto>(
+    `/pages/${encodeURIComponent(pageId)}/webhook-failures`,
+  );
+}
+
+export function replayPageWebhookFailure(pageId: string, receiptId: string) {
+  return apiRequest<WebhookReceiptReplayResponseDto>(
+    `/pages/${encodeURIComponent(pageId)}/webhook-failures/${encodeURIComponent(receiptId)}/replay`,
+    { method: "POST" },
+  );
+}
+
 export function getAgents() {
   return apiRequest<AgentListResponseDto>("/agents");
 }
@@ -228,6 +271,37 @@ export function removePageAgentMembership(pageId: string, agentId: string) {
   return apiRequest<PageAgentRemovalResultDto>(
     `/pages/${encodeURIComponent(pageId)}/agents/${encodeURIComponent(agentId)}`,
     { method: "DELETE" },
+  );
+}
+
+export function listConversations(input: ListConversationsQueryDto = {}) {
+  const query = new URLSearchParams();
+  if (input.status) query.set("status", input.status);
+  if (input.assignedAgentId) query.set("assignedAgentId", input.assignedAgentId);
+  if (input.pageId) query.set("pageId", input.pageId);
+  if (input.search) query.set("search", input.search);
+  if (input.page !== undefined) query.set("page", String(input.page));
+  if (input.limit !== undefined) query.set("limit", String(input.limit));
+  const suffix = query.size ? `?${query.toString()}` : "";
+  return apiRequest<ConversationListResponseDto>(`/conversations${suffix}`);
+}
+
+export function getConversation(conversationId: string) {
+  return apiRequest<ConversationDetailResponseDto>(
+    `/conversations/${encodeURIComponent(conversationId)}`,
+  );
+}
+
+export function listConversationMessages(
+  conversationId: string,
+  input: ListConversationMessagesQueryDto = {},
+) {
+  const query = new URLSearchParams();
+  if (input.before) query.set("before", input.before);
+  if (input.limit !== undefined) query.set("limit", String(input.limit));
+  const suffix = query.size ? `?${query.toString()}` : "";
+  return apiRequest<ConversationMessageListResponseDto>(
+    `/conversations/${encodeURIComponent(conversationId)}/messages${suffix}`,
   );
 }
 

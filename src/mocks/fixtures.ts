@@ -185,6 +185,8 @@ export const agentListFixture: AgentSummaryResponseDto[] = [
       id: '40000000-0000-4000-8000-000000000001',
       username: 'taylor.kim',
       email: 'taylor@example.invalid',
+      firstName: 'Taylor',
+      lastName: 'Kim',
       fullName: 'Taylor Kim',
       preferredName: 'Taylor',
       role: 'AGENT',
@@ -208,6 +210,8 @@ export const pageAgentMembershipFixture: PageAgentMembershipResponseDto = {
     user: {
       id: '40000000-0000-4000-8000-000000000001',
       email: 'taylor@example.invalid',
+      firstName: 'Taylor',
+      lastName: 'Kim',
       fullName: 'Taylor Kim',
       isActive: true,
     },

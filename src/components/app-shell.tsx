@@ -3,12 +3,11 @@ import {
   ArrowLeftRight,
   Inbox,
   LayoutDashboard,
-  Link2,
   Menu,
   Moon,
   PanelLeftClose,
+  PanelLeftOpen,
   Settings,
-  ShieldCheck,
   Sun,
   Users,
   X,
@@ -21,6 +20,7 @@ import { useDemoSession } from "../lib/session-context";
 import type { UserRole } from "../types/api";
 import { useUiPreferences } from "../lib/preferences";
 import { Button } from "./ui/button";
+import { SidebarAccountMenu } from "./sidebar-account-menu";
 
 type NavItem = {
   label: string;
@@ -74,12 +74,16 @@ const NAV_GROUPS: NavGroup[] = [
         icon: Settings,
         roles: ["SUPER_ADMIN"],
       },
-      { label: "Account & Linking", to: "/settings/account", icon: Link2 },
     ],
   },
 ];
 
 const ROLE_OPTIONS: UserRole[] = ["SUPER_ADMIN", "ADMIN", "AGENT"];
+
+const SIDEBAR_SHORTCUT_LABEL =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
+    ? "⌘+Shift+S"
+    : "Ctrl+Shift+S";
 
 function ThemeToggle() {
   const theme = useUiPreferences((state) => state.theme);
@@ -122,6 +126,33 @@ export function AppShell() {
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    function handleSidebarShortcut(event: KeyboardEvent) {
+      const target = event.target;
+      const isEditableTarget =
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
+      if (
+        mobileViewport ||
+        isEditableTarget ||
+        !event.shiftKey ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.altKey ||
+        event.code !== "KeyS"
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      toggleSidebar();
+    }
+
+    document.addEventListener("keydown", handleSidebarShortcut);
+    return () => document.removeEventListener("keydown", handleSidebarShortcut);
+  }, [mobileViewport, toggleSidebar]);
+
+  useEffect(() => {
     const media = window.matchMedia("(max-width: 760px)");
     const updateViewport = () => {
       setMobileViewport(media.matches);
@@ -149,14 +180,8 @@ export function AppShell() {
         location.pathname.startsWith(`${item.to}/`),
     )?.label ??
     (location.pathname.startsWith("/inbox") ? "My Inbox" : "Convox");
-  const displayName = user?.fullName?.trim() || user?.username || "Account";
-  const avatarInitials = displayName
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+  const isInboxRoute =
+    location.pathname === "/inbox" || location.pathname.startsWith("/inbox/");
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -168,7 +193,7 @@ export function AppShell() {
         sidebar?.querySelectorAll<HTMLElement>(
           "a[href], button:not([disabled]), select:not([disabled])",
         ) ?? [],
-      );
+      ).filter((element) => !element.closest("[hidden]"));
     focusable()[0]?.focus();
 
     function handleKeyDown(event: KeyboardEvent) {
@@ -203,7 +228,7 @@ export function AppShell() {
 
   return (
     <div
-      className={`app-layout${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
+      className={`app-layout${sidebarCollapsed ? " sidebar-collapsed" : ""}${isInboxRoute ? " app-layout--inbox" : ""}`}
     >
       {mobileOpen && (
         <button
@@ -236,13 +261,21 @@ export function AppShell() {
               closeMobileNavigation();
               if (sidebarCollapsed && !mobileViewport) toggleSidebar();
             }}
-            title={sidebarCollapsed ? "Expand sidebar" : undefined}
             to="/inbox"
           >
             <span className="brand-mark" aria-hidden="true">
-              C
+              <span className="brand-mark-letter">C</span>
+              <span className="brand-hover-icon">
+                <PanelLeftOpen size={17} strokeWidth={1.9} />
+              </span>
             </span>
             <span className="brand-word">convox</span>
+            {sidebarCollapsed && !mobileViewport && (
+              <span aria-hidden="true" className="sidebar-control-tooltip">
+                Expand sidebar
+                <kbd>{SIDEBAR_SHORTCUT_LABEL}</kbd>
+              </span>
+            )}
           </Link>
           {!sidebarCollapsed && (
             <Button
@@ -250,10 +283,13 @@ export function AppShell() {
               className="sidebar-collapse-button desktop-only"
               onClick={toggleSidebar}
               size="icon"
-              title="Collapse sidebar"
               variant="ghost"
             >
               <PanelLeftClose aria-hidden="true" size={18} />
+              <span aria-hidden="true" className="sidebar-control-tooltip">
+                Collapse sidebar
+                <kbd>{SIDEBAR_SHORTCUT_LABEL}</kbd>
+              </span>
             </Button>
           )}
           <Button
@@ -307,26 +343,7 @@ export function AppShell() {
               {isDemo ? "Demo preview · no live data" : "Authenticated session"}
             </span>
           </div>
-          <Link
-            aria-label="Open account and linking settings"
-            className="sidebar-profile"
-            onClick={closeMobileNavigation}
-            title={sidebarCollapsed ? `${displayName} · ${user ? ROLE_LABELS[user.role] : ""}` : undefined}
-            to="/settings/account"
-          >
-            <span className="avatar" aria-hidden="true">
-              {avatarInitials || "U"}
-            </span>
-            <span className="profile-copy nav-link-label">
-              <strong>{displayName}</strong>
-              <small>{user ? ROLE_LABELS[user.role] : "Account"}</small>
-            </span>
-            <ShieldCheck
-              aria-hidden="true"
-              className="profile-role-icon"
-              size={16}
-            />
-          </Link>
+          <SidebarAccountMenu onCloseMobileNavigation={closeMobileNavigation} />
         </div>
       </aside>
 
@@ -379,21 +396,13 @@ export function AppShell() {
               </label>
             )}
             <ThemeToggle />
-            <Link
-              aria-label="Open account and linking settings"
-              className="topbar-account"
-              to="/settings/account"
-            >
-              <span className="avatar avatar--small" aria-hidden="true">
-                {avatarInitials || "U"}
-              </span>
-              <span className="topbar-account-name">
-                {displayName}
-              </span>
-            </Link>
           </div>
         </header>
-        <main className="main-content" id="main-content" tabIndex={-1}>
+        <main
+          className={`main-content${isInboxRoute ? " main-content--inbox" : ""}`}
+          id="main-content"
+          tabIndex={-1}
+        >
           <Outlet />
         </main>
       </div>

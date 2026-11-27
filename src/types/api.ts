@@ -63,6 +63,8 @@ export interface AuthIdentityResponseDto {
   id: UUID;
   username: string;
   email: string | null;
+  firstName: string | null;
+  lastName: string | null;
   fullName: string | null;
   preferredName: string | null;
   role: UserRole;
@@ -102,7 +104,10 @@ export interface FirstSuperAdminCredentialsResponseDto {
 }
 
 export interface CompleteOnboardingDto {
-  fullName: string;
+  firstName: string;
+  lastName: string;
+  /** Temporary compatibility for older callers. New clients send firstName and lastName. */
+  fullName?: string;
   preferredName?: string;
   email: string;
   currentPassword: string;
@@ -137,6 +142,8 @@ export interface AgentUserSummaryDto {
   id: UUID;
   username: string;
   email: string | null;
+  firstName: string | null;
+  lastName: string | null;
   fullName: string | null;
   preferredName: string | null;
   role: UserRole;
@@ -178,6 +185,9 @@ export interface SetPresenceDto {
 }
 
 export interface UpdateAgentDto {
+  firstName?: string;
+  lastName?: string;
+  /** Temporary compatibility for older callers. */
   fullName?: string;
   maxActiveConversations?: number;
 }
@@ -246,9 +256,60 @@ export interface SetPageActiveDto {
   isActive: boolean;
 }
 
+export type PageHistorySyncMode = 'INITIAL_BACKFILL' | 'BACKFILL' | 'RECONCILIATION';
+export type PageHistorySyncStatus =
+  | 'QUEUED'
+  | 'RUNNING'
+  | 'COOLDOWN'
+  | 'COMPLETED'
+  | 'PARTIAL'
+  | 'FAILED';
+
+export interface PageHistorySyncRunResponseDto {
+  id: UUID;
+  pageId: UUID;
+  mode: PageHistorySyncMode;
+  status: PageHistorySyncStatus;
+  cutoffAtSnapshot: ISODateTime | null;
+  pagesScanned: number;
+  conversationsScanned: number;
+  conversationsImported: number;
+  messagesImported: number;
+  messagesSkipped: number;
+  hasMore: boolean;
+  attempts: number;
+  lastErrorCode: string | null;
+  startedAt: ISODateTime | null;
+  completedAt: ISODateTime | null;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+export type PageHistorySyncRunListResponseDto = PageHistorySyncRunResponseDto[];
+
+export interface WebhookReceiptFailureResponseDto {
+  id: UUID;
+  /** Provider identifier retained for API replay diagnostics; do not display in UI. */
+  metaMessageId: string;
+  eventTimestamp: ISODateTime;
+  status: 'FAILED';
+  attempts: number;
+  lastErrorCode: string | null;
+  receivedAt: ISODateTime;
+}
+
+export type WebhookReceiptFailureListResponseDto = WebhookReceiptFailureResponseDto[];
+
+export interface WebhookReceiptReplayResponseDto {
+  status: 'accepted';
+  queued: boolean;
+}
+
 export interface PageAgentUserResponseDto {
   id: UUID;
   email: string | null;
+  firstName: string | null;
+  lastName: string | null;
   fullName: string | null;
   isActive: boolean;
 }
@@ -261,6 +322,8 @@ export interface AdminCreatedUserDto {
   id: UUID;
   username: string;
   email: string | null;
+  firstName: string | null;
+  lastName: string | null;
   fullName: string | null;
   preferredName: string | null;
   role: 'ADMIN';
@@ -368,6 +431,20 @@ export interface ConversationListResponseDto {
   total: number;
   page: number;
   limit: number;
+}
+
+export interface ListConversationsQueryDto {
+  status?: ConversationStatus;
+  assignedAgentId?: UUID;
+  pageId?: UUID;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface ListConversationMessagesQueryDto {
+  before?: UUID;
+  limit?: number;
 }
 
 export interface ConversationMessageResponseDto {

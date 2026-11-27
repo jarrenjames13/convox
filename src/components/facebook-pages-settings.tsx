@@ -4,15 +4,31 @@ import {
   checkPageConnection,
   createPageConfiguration,
   getPageConfigurations,
+  getPageHistorySyncRuns,
+  getPageWebhookFailures,
+  replayPageHistorySyncRun,
+  replayPageWebhookFailure,
+  requestPageHistorySync,
   setPageActive,
   updatePageConfiguration,
 } from "../lib/api";
 import { useDemoSession } from "../lib/session-context";
-import type { PageConfigurationResponseDto } from "../types/api";
+import type {
+  PageConfigurationResponseDto,
+  PageHistorySyncMode,
+  PageHistorySyncRunListResponseDto,
+  PageHistorySyncRunResponseDto,
+  PageHistorySyncStatus,
+} from "../types/api";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
 const DEFAULT_TIME_ZONE = "Asia/Manila";
+const ACTIVE_SYNC_STATUSES = new Set<PageHistorySyncStatus>([
+  "QUEUED",
+  "RUNNING",
+  "COOLDOWN",
+]);
 
 function formatDateTime(value: string | null) {
   if (!value) return "Not available";
@@ -116,6 +132,52 @@ function statusClass(status: PageConfigurationResponseDto["connectionStatus"]) {
   return `page-health page-health--${status.toLowerCase()}`;
 }
 
+function syncModeLabel(mode: PageHistorySyncMode) {
+  switch (mode) {
+    case "INITIAL_BACKFILL":
+      return "Initial backfill";
+    case "BACKFILL":
+      return "History backfill";
+    case "RECONCILIATION":
+      return "Reconciliation";
+  }
+}
+
+function syncStatusLabel(status: PageHistorySyncStatus) {
+  switch (status) {
+    case "QUEUED":
+      return "Queued";
+    case "RUNNING":
+      return "Running";
+    case "COOLDOWN":
+      return "Waiting to retry";
+    case "COMPLETED":
+      return "Completed";
+    case "PARTIAL":
+      return "Partial";
+    case "FAILED":
+      return "Failed";
+  }
+}
+
+function syncStatusClass(status: PageHistorySyncStatus) {
+  return `page-sync-status page-sync-status--${status.toLowerCase()}`;
+}
+
+function pageSyncIsActive(run: PageHistorySyncRunResponseDto) {
+  return ACTIVE_SYNC_STATUSES.has(run.status);
+}
+
+function syncContinuationMessage(run: PageHistorySyncRunResponseDto) {
+  if (run.status === "FAILED") {
+    return "More history remains. Replay this run to continue.";
+  }
+  if (run.status === "PARTIAL") {
+    return "More history remains. Continue the sync to finish this import.";
+  }
+  return "More history is queued and will continue automatically.";
+}
+
 export function FacebookPagesSettingsPage() {
   const { user, isDemo } = useDemoSession();
   const queryClient = useQueryClient();
@@ -127,6 +189,19 @@ export function FacebookPagesSettingsPage() {
   });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedPage = pagesQuery.data?.find((page) => page.id === selectedId);
+  const syncRunsQuery = useQuery({
+    queryKey: ["page-history-sync-runs", selectedPage?.id],
+    queryFn: () => getPageHistorySyncRuns(selectedPage!.id),
+    enabled: Boolean(selectedPage && isSuperAdmin && !isDemo),
+    refetchInterval: (query) =>
+      query.state.data?.some(pageSyncIsActive) ? 3000 : false,
+    refetchIntervalInBackground: false,
+  });
+  const webhookFailuresQuery = useQuery({
+    queryKey: ["page-webhook-failures", selectedPage?.id],
+    queryFn: () => getPageWebhookFailures(selectedPage!.id),
+    enabled: Boolean(selectedPage && isSuperAdmin && !isDemo),
+  });
   const [metaPageId, setMetaPageId] = useState("");
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
@@ -148,6 +223,37 @@ export function FacebookPagesSettingsPage() {
     [conversationStartDate, timeZone],
   );
   const latestStartDate = currentDateInTimeZone(timeZone);
+  const initialBackfillComplete = Boolean(
+    syncRunsQuery.data?.some(
+      (run) =>
+        run.mode === "INITIAL_BACKFILL" && run.status === "COMPLETED",
+    ),
+  );
+  const pendingSyncRun = Boolean(
+    syncRunsQuery.data?.some(pageSyncIsActive),
+  );
+  const requestedHistoryMode: PageHistorySyncMode | null = selectedPage
+    ? selectedPage.backfillPending
+      ? "BACKFILL"
+      : initialBackfillComplete
+        ? null
+        : "INITIAL_BACKFILL"
+    : null;
+  const canRunSync = Boolean(
+    selectedPage &&
+      !isDemo &&
+      isSuperAdmin &&
+      selectedPage.isActive &&
+      selectedPage.hasCredentials &&
+      selectedPage.cutoffAt &&
+      syncRunsQuery.isSuccess &&
+      !pendingSyncRun &&
+      pendingAction === "" &&
+      !saving,
+  );
+  const canRunReconciliation = Boolean(
+    canRunSync && !selectedPage?.backfillPending,
+  );
   const isBackfillMove = useMemo(() => {
     if (!selectedPage || !proposedCutoff) return false;
     const previousCutoff = selectedPage.cutoffAt
@@ -312,6 +418,117 @@ export function FacebookPagesSettingsPage() {
     }
   }
 
+  function cacheSyncRun(pageId: string, run: PageHistorySyncRunResponseDto) {
+    queryClient.setQueryData<PageHistorySyncRunListResponseDto>(
+      ["page-history-sync-runs", pageId],
+      (current) =>
+        [run, ...(current ?? []).filter((existing) => existing.id !== run.id)].slice(
+          0,
+          10,
+        ),
+    );
+  }
+
+  async function refreshPageDiagnostics(pageId: string) {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: ["page-history-sync-runs", pageId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["page-webhook-failures", pageId],
+      }),
+      refreshPages(),
+    ]);
+  }
+
+  async function handleStartSync(mode: PageHistorySyncMode) {
+    if (
+      !selectedPage ||
+      !canRunSync ||
+      (mode === "RECONCILIATION" && selectedPage.backfillPending) ||
+      isDemo ||
+      !isSuperAdmin
+    ) {
+      return;
+    }
+    clearFeedback();
+    const pageId = selectedPage.id;
+    setPendingAction(`sync:${mode}`);
+    try {
+      const run = await requestPageHistorySync(pageId, mode);
+      cacheSyncRun(pageId, run);
+      await refreshPageDiagnostics(pageId);
+      setNotice(`${syncModeLabel(mode)} queued. Progress will update automatically.`);
+    } catch {
+      setActionError(
+        "The Page history sync could not be started. Confirm the Page is active and configured, then try again.",
+      );
+      await refreshPageDiagnostics(pageId);
+    } finally {
+      setPendingAction("");
+    }
+  }
+
+  async function handleReplaySync(run: PageHistorySyncRunResponseDto) {
+    if (
+      !selectedPage ||
+      isDemo ||
+      !isSuperAdmin ||
+      !selectedPage.isActive ||
+      !selectedPage.hasCredentials ||
+      !selectedPage.cutoffAt ||
+      (run.mode === "BACKFILL" && !selectedPage.backfillPending) ||
+      run.status !== "FAILED" ||
+      pendingSyncRun ||
+      pendingAction !== ""
+    ) {
+      return;
+    }
+    clearFeedback();
+    const pageId = selectedPage.id;
+    setPendingAction(`sync-replay:${run.id}`);
+    try {
+      const replayed = await replayPageHistorySyncRun(pageId, run.id);
+      cacheSyncRun(pageId, replayed);
+      await refreshPageDiagnostics(pageId);
+      setNotice(`${syncModeLabel(run.mode)} replay queued.`);
+    } catch {
+      setActionError("The failed sync could not be replayed. Refresh the history and try again.");
+      await refreshPageDiagnostics(pageId);
+    } finally {
+      setPendingAction("");
+    }
+  }
+
+  async function handleReplayWebhook(receiptId: string) {
+    if (
+      !selectedPage ||
+      isDemo ||
+      !isSuperAdmin ||
+      !selectedPage.isActive ||
+      pendingAction !== ""
+    ) {
+      return;
+    }
+    clearFeedback();
+    const pageId = selectedPage.id;
+    setPendingAction(`webhook-replay:${receiptId}`);
+    try {
+      await replayPageWebhookFailure(pageId, receiptId);
+      await queryClient.invalidateQueries({
+        queryKey: ["page-webhook-failures", pageId],
+      });
+      setNotice("Webhook event replay accepted.");
+    } catch {
+      setActionError("The failed webhook event could not be replayed. Refresh the list and try again.");
+      await queryClient.invalidateQueries({
+        queryKey: ["page-webhook-failures", pageId],
+      });
+    } finally {
+      setPendingAction("");
+    }
+  }
+
   return (
     <div className="route-screen">
       <header className="page-heading">
@@ -429,6 +646,184 @@ export function FacebookPagesSettingsPage() {
                 </Button>
               </div>
             </div>
+          )}
+
+          {selectedPage && (
+            <section className="page-history-panel" aria-labelledby="page-history-title">
+              <div className="page-operations-heading">
+                <div>
+                  <p className="eyebrow">History and recovery</p>
+                  <h3 id="page-history-title">Page history sync</h3>
+                </div>
+                {syncRunsQuery.isFetching && !syncRunsQuery.isPending && (
+                  <span className="account-status-note" role="status">Updating…</span>
+                )}
+              </div>
+
+              <div className="page-sync-actions">
+                {requestedHistoryMode && (
+                  <Button
+                    disabled={!canRunSync || syncRunsQuery.isPending}
+                    onClick={() => void handleStartSync(requestedHistoryMode)}
+                  >
+                    {pendingAction === `sync:${requestedHistoryMode}`
+                      ? "Starting…"
+                      : requestedHistoryMode === "BACKFILL"
+                        ? "Continue history backfill"
+                        : "Start initial backfill"}
+                  </Button>
+                )}
+                <Button
+                  disabled={!canRunReconciliation || syncRunsQuery.isPending}
+                  onClick={() => void handleStartSync("RECONCILIATION")}
+                  variant="outline"
+                >
+                  {pendingAction === "sync:RECONCILIATION"
+                    ? "Starting…"
+                    : "Run reconciliation"}
+                </Button>
+              </div>
+
+              {selectedPage.backfillPending && (
+                <p className="page-sync-note" role="status">
+                  A confirmed earlier history window is waiting to be imported.
+                </p>
+              )}
+              {!selectedPage.isActive && (
+                <p className="page-sync-note">Activate this Page before requesting a sync.</p>
+              )}
+              {selectedPage.isActive && !selectedPage.hasCredentials && (
+                <p className="page-sync-note">Add a Page access token before requesting a sync.</p>
+              )}
+              {selectedPage.isActive && !selectedPage.cutoffAt && (
+                <p className="page-sync-note">Set a conversation start date before requesting a sync.</p>
+              )}
+              {pendingSyncRun && (
+                <p className="page-sync-note" role="status">
+                  A sync is already queued or running for this Page.
+                </p>
+              )}
+
+              {syncRunsQuery.isPending ? (
+                <p className="account-status-note" role="status">Loading recent sync activity…</p>
+              ) : syncRunsQuery.isError ? (
+                <div className="page-query-error">
+                  <p className="form-error" role="alert">Recent sync activity could not be loaded.</p>
+                  <Button onClick={() => void syncRunsQuery.refetch()} variant="outline">Retry</Button>
+                </div>
+              ) : syncRunsQuery.data?.length ? (
+                <ol className="page-sync-list" aria-label="Recent Page history sync runs">
+                  {syncRunsQuery.data.map((run) => (
+                    <li className="page-sync-item" key={run.id}>
+                      <div className="page-sync-item-heading">
+                        <strong>{syncModeLabel(run.mode)}</strong>
+                        <span className={syncStatusClass(run.status)}>{syncStatusLabel(run.status)}</span>
+                      </div>
+                      <time dateTime={run.startedAt ?? run.createdAt}>
+                        {formatDateTime(run.startedAt ?? run.createdAt)}
+                      </time>
+                      <dl className="page-sync-metrics">
+                        <div><dt>Pages scanned</dt><dd>{run.pagesScanned}</dd></div>
+                        <div><dt>Conversations scanned</dt><dd>{run.conversationsScanned}</dd></div>
+                        <div><dt>Conversations imported</dt><dd>{run.conversationsImported}</dd></div>
+                        <div><dt>Messages imported</dt><dd>{run.messagesImported}</dd></div>
+                        <div><dt>Messages skipped</dt><dd>{run.messagesSkipped}</dd></div>
+                        <div><dt>Attempts</dt><dd>{run.attempts}</dd></div>
+                      </dl>
+                      {run.hasMore && (
+                        <p className="page-sync-note">{syncContinuationMessage(run)}</p>
+                      )}
+                      {run.lastErrorCode && (
+                        <p className="page-sync-error-code">Failure code: {run.lastErrorCode}</p>
+                      )}
+                      {run.status === "FAILED" && (
+                        <Button
+                          disabled={
+                            isDemo ||
+                            !isSuperAdmin ||
+                            !selectedPage.isActive ||
+                            !selectedPage.hasCredentials ||
+                            !selectedPage.cutoffAt ||
+                            (run.mode === "BACKFILL" && !selectedPage.backfillPending) ||
+                            pendingAction !== "" ||
+                            pendingSyncRun
+                          }
+                          onClick={() => void handleReplaySync(run)}
+                          size="small"
+                          variant="outline"
+                        >
+                          {pendingAction === `sync-replay:${run.id}` ? "Queueing replay…" : "Replay failed sync"}
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="account-status-note">No history sync has been requested for this Page.</p>
+              )}
+
+              <div className="page-webhook-section">
+                <div className="page-operations-heading">
+                  <div>
+                    <h3>Failed webhook events</h3>
+                    <p className="account-status-note">
+                      Review delivery attempts and replay events that failed processing. Message content is not shown.
+                    </p>
+                  </div>
+                  <Button
+                    disabled={webhookFailuresQuery.isFetching || pendingAction !== ""}
+                    onClick={() => void webhookFailuresQuery.refetch()}
+                    size="small"
+                    variant="outline"
+                  >
+                    {webhookFailuresQuery.isFetching ? "Refreshing…" : "Refresh"}
+                  </Button>
+                </div>
+
+                {webhookFailuresQuery.isPending ? (
+                  <p className="account-status-note" role="status">Loading failed webhook events…</p>
+                ) : webhookFailuresQuery.isError ? (
+                  <div className="page-query-error">
+                    <p className="form-error" role="alert">Failed webhook events could not be loaded.</p>
+                    <Button onClick={() => void webhookFailuresQuery.refetch()} variant="outline">Retry</Button>
+                  </div>
+                ) : webhookFailuresQuery.data?.length ? (
+                  <ol className="page-sync-list page-webhook-list" aria-label="Failed webhook events">
+                    {webhookFailuresQuery.data.map((receipt) => (
+                      <li className="page-sync-item page-webhook-item" key={receipt.id}>
+                        <div className="page-sync-item-heading">
+                          <strong>Webhook event</strong>
+                          <span className="page-sync-status page-sync-status--failed">Failed</span>
+                        </div>
+                        <dl className="page-sync-metrics">
+                          <div><dt>Event time</dt><dd>{formatDateTime(receipt.eventTimestamp)}</dd></div>
+                          <div><dt>Received</dt><dd>{formatDateTime(receipt.receivedAt)}</dd></div>
+                          <div><dt>Attempts</dt><dd>{receipt.attempts}</dd></div>
+                        </dl>
+                        {receipt.lastErrorCode && (
+                          <p className="page-sync-error-code">Failure code: {receipt.lastErrorCode}</p>
+                        )}
+                        <Button
+                          disabled={
+                            isDemo ||
+                            !isSuperAdmin ||
+                            !selectedPage.isActive ||
+                            pendingAction !== ""
+                          }
+                          onClick={() => void handleReplayWebhook(receipt.id)}
+                          size="small"
+                          variant="outline"
+                        >
+                          {pendingAction === `webhook-replay:${receipt.id}` ? "Queueing replay…" : "Replay failed event"}
+                        </Button>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="account-status-note">No failed webhook events for this Page.</p>
+                )}
+              </div>
+            </section>
           )}
 
           {actionError && <p className="form-error" role="alert">{actionError}</p>}

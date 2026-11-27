@@ -377,7 +377,8 @@ function OnboardingScreen() {
     setSubmitting(true);
     try {
       const session = await completeOnboarding({
-        fullName: String(data.get("fullName") ?? "").trim(),
+        firstName: String(data.get("firstName") ?? "").trim(),
+        lastName: String(data.get("lastName") ?? "").trim(),
         preferredName: String(data.get("preferredName") ?? "").trim() || undefined,
         email: String(data.get("email") ?? "").trim(),
         currentPassword: String(data.get("currentPassword") ?? ""),
@@ -408,15 +409,25 @@ function OnboardingScreen() {
           Your account has limited access until you finish this step.
         </div>
         <form className="public-form onboarding-form" onSubmit={handleSubmit}>
-          <label className="form-field" htmlFor="onboarding-full-name">
-            <span>Full name</span>
+          <label className="form-field" htmlFor="onboarding-first-name">
+            <span>First name</span>
             <input
-              autoComplete="name"
-              defaultValue=""
-              id="onboarding-full-name"
-              maxLength={160}
-              name="fullName"
-              placeholder="Your full name"
+              autoComplete="given-name"
+              id="onboarding-first-name"
+              maxLength={80}
+              name="firstName"
+              placeholder="First name"
+              required
+            />
+          </label>
+          <label className="form-field" htmlFor="onboarding-last-name">
+            <span>Last name</span>
+            <input
+              autoComplete="family-name"
+              id="onboarding-last-name"
+              maxLength={80}
+              name="lastName"
+              placeholder="Last name"
               required
             />
           </label>

@@ -46,7 +46,11 @@ export function AccountPage() {
     navigate("/login", { replace: true });
   }
 
-  const displayName = user?.fullName?.trim() || user?.username || "Account";
+  const displayName =
+    [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim() ||
+    user?.fullName?.trim() ||
+    user?.username ||
+    "Account";
 
   return (
     <div className="route-screen">
@@ -63,6 +67,8 @@ export function AccountPage() {
           <p className="eyebrow">Convox account</p>
           <h2 id="account-profile-title">{displayName}</h2>
           <dl className="account-details">
+            <div><dt>First name</dt><dd>{user?.firstName || "Not set"}</dd></div>
+            <div><dt>Last name</dt><dd>{user?.lastName || "Not set"}</dd></div>
             <div><dt>Username</dt><dd>{user?.username}</dd></div>
             <div><dt>Email</dt><dd>{user?.email || "Not set"}</dd></div>
             <div><dt>Role</dt><dd>{user?.role.replaceAll("_", " ")}</dd></div>
