@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/app-shell";
 import { InboxPreview } from "./components/inbox-preview";
+import { TeamPage } from "./components/team-page";
 import {
   PagePlaceholder,
   type PlaceholderFeature,
@@ -90,27 +91,6 @@ const PAGE_CONTENT: Record<
       },
     ],
   },
-  team: {
-    eyebrow: "Administration",
-    title: "Team & Routing",
-    description:
-      "Manage agent Page memberships, availability, and assignment supervision.",
-    roles: ADMIN_ROLES,
-    features: [
-      {
-        title: "Page memberships",
-        description: "Review which agents can receive work for each Page.",
-      },
-      {
-        title: "Availability and workload",
-        description: "See active capacity before changing an assignment.",
-      },
-      {
-        title: "Assignment history",
-        description: "Inspect the reason and actors for each transfer.",
-      },
-    ],
-  },
   pages: {
     eyebrow: "Super Admin settings",
     title: "Facebook Pages",
@@ -159,8 +139,25 @@ const PAGE_CONTENT: Record<
 };
 
 function SessionGate() {
-  const { user } = useDemoSession();
-  return user ? <Outlet /> : <Navigate to="/login" replace />;
+  const { user, needsOnboarding } = useDemoSession();
+  if (!user) return <Navigate to="/login" replace />;
+  if (needsOnboarding) return <Navigate to="/onboarding" replace />;
+  return <Outlet />;
+}
+
+function LoginRoute() {
+  const { user, isDemo, needsOnboarding } = useDemoSession();
+  if (user && !isDemo) {
+    return <Navigate to={needsOnboarding ? "/onboarding" : "/inbox"} replace />;
+  }
+  return <PublicScreen kind="login" />;
+}
+
+function OnboardingRoute() {
+  const { user, isDemo, needsOnboarding } = useDemoSession();
+  if (!user) return <Navigate to="/login" replace />;
+  if (isDemo || !needsOnboarding) return <Navigate to="/inbox" replace />;
+  return <PublicScreen kind="onboarding" />;
 }
 
 function RoleGate({
@@ -197,9 +194,9 @@ function ContentPage({ pageKey }: { pageKey: keyof typeof PAGE_CONTENT }) {
 function AppRoutes() {
   return (
     <Routes>
-      <Route path="/login" element={<PublicScreen kind="login" />} />
+      <Route path="/login" element={<LoginRoute />} />
       <Route path="/seed" element={<PublicScreen kind="seed" />} />
-      <Route path="/onboarding" element={<PublicScreen kind="onboarding" />} />
+      <Route path="/onboarding" element={<OnboardingRoute />} />
       <Route element={<SessionGate />}>
         <Route element={<AppShell />}>
           <Route index element={<Navigate to="/inbox" replace />} />
@@ -216,7 +213,14 @@ function AppRoutes() {
             path="reports/agent-handoffs"
             element={<ContentPage pageKey="handoffs" />}
           />
-          <Route path="team" element={<ContentPage pageKey="team" />} />
+          <Route
+            path="team"
+            element={
+              <RoleGate roles={ADMIN_ROLES}>
+                <TeamPage />
+              </RoleGate>
+            }
+          />
           <Route
             path="settings/pages"
             element={<ContentPage pageKey="pages" />}

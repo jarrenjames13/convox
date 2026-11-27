@@ -1,4 +1,17 @@
-import type { ApiErrorCode, ApiErrorResponseDto } from "../types/api";
+import type {
+  ApiErrorCode,
+  ApiErrorResponseDto,
+  AuthTokenResponseDto,
+  CompleteOnboardingDto,
+  CreateAdminDto,
+  CreateAdminResponseDto,
+  CreateAgentDto,
+  CreateAgentResponseDto,
+  CreateFirstSuperAdminDto,
+  FirstSuperAdminCredentialsResponseDto,
+  LoginDto,
+  SeedStatusResponseDto,
+} from "../types/api";
 
 export type ApiErrorPayload = ApiErrorResponseDto["error"];
 
@@ -29,6 +42,10 @@ export function clearAccessToken() {
   accessToken = undefined;
 }
 
+export function getAccessToken() {
+  return accessToken;
+}
+
 export function apiUrl(path: string) {
   return `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
 }
@@ -47,6 +64,7 @@ export async function apiRequest<T>(
     ...init,
     headers,
     credentials: "include",
+    cache: init.cache ?? "no-store",
   });
 
   if (!response.ok) {
@@ -64,4 +82,50 @@ export async function apiRequest<T>(
 
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
+}
+
+export function getSeedStatus() {
+  return apiRequest<SeedStatusResponseDto>("/seed/status");
+}
+
+export function createFirstSuperAdmin(input: CreateFirstSuperAdminDto) {
+  return apiRequest<FirstSuperAdminCredentialsResponseDto>(
+    "/seed/super-admin",
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function signIn(input: LoginDto) {
+  return apiRequest<AuthTokenResponseDto>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function completeOnboarding(input: CompleteOnboardingDto) {
+  return apiRequest<AuthTokenResponseDto>("/auth/onboarding", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function createAgent(input: CreateAgentDto) {
+  return apiRequest<CreateAgentResponseDto>("/agents", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function createAdmin(input: CreateAdminDto) {
+  return apiRequest<CreateAdminResponseDto>("/users/admins", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function revokeRefreshToken(refreshToken: string) {
+  return apiRequest<void>("/auth/logout", {
+    method: "POST",
+    body: JSON.stringify({ refreshToken }),
+  });
 }

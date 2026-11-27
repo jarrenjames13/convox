@@ -1,82 +1,503 @@
-import { ArrowLeft, ShieldCheck } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
-import { ThemeToggle } from './theme-toggle';
-import { Button } from './ui/button';
-import { Card } from './ui/card';
+import { ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Navigate, Link, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import {
+  ApiError,
+  completeOnboarding,
+  createFirstSuperAdmin,
+  getSeedStatus,
+  signIn,
+} from "../lib/api";
+import { useDemoSession } from "../lib/session-context";
+import type { FirstSuperAdminCredentialsResponseDto } from "../types/api";
+import { TemporaryCredentialsDialog } from "./temporary-credentials-dialog";
+import { ThemeToggle } from "./theme-toggle";
+import { Button } from "./ui/button";
+import { Card } from "./ui/card";
 
-type PublicScreenKind = 'login' | 'seed' | 'onboarding';
+type PublicScreenKind = "login" | "seed" | "onboarding";
 
-const CONTENT: Record<PublicScreenKind, { eyebrow: string; title: string; description: string }> = {
-  login: {
-    eyebrow: 'Welcome back',
-    title: 'Sign in to Convox',
-    description: 'The username sign-in contract is being connected in the next slice.',
-  },
-  seed: {
-    eyebrow: 'First launch',
-    title: 'Set up your Convox workspace',
-    description: 'The one-time Super Admin setup will be connected to the backend setup token.',
-  },
-  onboarding: {
-    eyebrow: 'Account setup',
-    title: 'Complete your profile',
-    description: 'Profile, password, and optional Facebook linking are planned for onboarding.',
-  },
-};
+const PASSWORD_POLICY_TEXT =
+  "Use at least 10 characters, including an uppercase letter, a lowercase letter, a number, and a special character.";
 
-export function PublicScreen({ kind }: { kind: PublicScreenKind }) {
-  const [notice, setNotice] = useState('');
-  const content = CONTENT[kind];
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setNotice('This preview does not submit credentials. Authentication will be wired to the backend in a later slice.');
-  }
-
+function PublicLayout({ children, headerInert = false }: { children: ReactNode; headerInert?: boolean }) {
   return (
     <div className="public-layout">
-      <header className="public-topbar">
+      <header
+        aria-hidden={headerInert ? true : undefined}
+        className="public-topbar"
+        inert={headerInert || undefined}
+      >
         <Link className="brand brand--public" to="/login" aria-label="Convox sign in">
           <span className="brand-mark" aria-hidden="true">C</span>
           <span>convox</span>
         </Link>
         <ThemeToggle />
       </header>
-
       <main className="public-main" id="main-content" tabIndex={-1}>
-        <Card className="public-card">
-          <div className="public-card-mark" aria-hidden="true">
-            {kind === 'login' ? <span className="brand-mark">C</span> : <ShieldCheck size={22} />}
-          </div>
-          <p className="eyebrow">{content.eyebrow}</p>
-          <h1>{content.title}</h1>
-          <p className="page-description">{content.description}</p>
-
-          {kind === 'login' ? (
-            <form className="public-form" onSubmit={handleSubmit}>
-              <label className="form-field">
-                <span>Username</span>
-                <input autoComplete="username" name="username" placeholder="Your username" required />
-              </label>
-              <label className="form-field">
-                <span>Password</span>
-                <input autoComplete="current-password" name="password" placeholder="Your password" required type="password" />
-              </label>
-              <Button className="public-submit" type="submit">Continue</Button>
-              {notice && <p className="form-notice" role="status">{notice}</p>}
-            </form>
-          ) : (
-            <div className="public-placeholder" role="status">
-              <p>This route is part of the planned account setup flow. No credentials are collected in this preview.</p>
-              <Link className="text-link" to="/login">
-                <ArrowLeft aria-hidden="true" size={15} /> Back to sign in
-              </Link>
-            </div>
-          )}
-        </Card>
-        <p className="public-footer">Convox Messenger workspace · local UI preview</p>
+        {children}
       </main>
     </div>
   );
+}
+
+function ScreenCard({
+  eyebrow,
+  title,
+  description,
+  children,
+  dialog = false,
+  blocked = false,
+}: {
+  eyebrow: string;
+  title: string;
+  description: string;
+  children: ReactNode;
+  dialog?: boolean;
+  blocked?: boolean;
+}) {
+  return (
+    <Card
+      aria-describedby="public-screen-description"
+      aria-hidden={blocked ? true : undefined}
+      aria-labelledby="public-screen-title"
+      aria-modal={dialog ? true : undefined}
+      className="public-card"
+      id={dialog ? "onboarding-required-dialog" : undefined}
+      inert={blocked || undefined}
+      role={dialog ? "dialog" : undefined}
+    >
+      <div className="public-card-mark" aria-hidden="true">
+        <ShieldCheck size={22} />
+      </div>
+      <p className="eyebrow">{eyebrow}</p>
+      <h1 id="public-screen-title">{title}</h1>
+      <p className="page-description" id="public-screen-description">{description}</p>
+      {children}
+    </Card>
+  );
+}
+
+function describeError(error: unknown, fallback: string) {
+  if (error instanceof ApiError) return error.message;
+  return fallback;
+}
+
+function LoginScreen() {
+  const navigate = useNavigate();
+  const { startSession } = useDemoSession();
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setSubmitting(true);
+    const data = new FormData(event.currentTarget);
+
+    try {
+      const session = await signIn({
+        identifier: String(data.get("identifier") ?? "").trim(),
+        password: String(data.get("password") ?? ""),
+      });
+      startSession(session);
+      navigate(session.user.mustChangePassword ? "/onboarding" : "/inbox", {
+        replace: true,
+      });
+    } catch (caught) {
+      setError(describeError(caught, "Sign-in failed. Check your username and password and try again."));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <PublicLayout>
+      <ScreenCard
+        description="Use your Convox username or the email on your account."
+        eyebrow="Welcome back"
+        title="Sign in to Convox"
+      >
+        <form className="public-form" onSubmit={handleSubmit}>
+          <label className="form-field" htmlFor="login-identifier">
+            <span>Username or email</span>
+            <input
+              autoComplete="username"
+              id="login-identifier"
+              name="identifier"
+              placeholder="Your username or email"
+              required
+            />
+          </label>
+          <label className="form-field" htmlFor="login-password">
+            <span>Password</span>
+            <input
+              autoComplete="current-password"
+              id="login-password"
+              name="password"
+              placeholder="Your password"
+              required
+              type="password"
+            />
+          </label>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <Button className="public-submit" disabled={submitting} type="submit">
+            {submitting ? "Signing in…" : "Continue"}
+          </Button>
+        </form>
+        <p className="public-footer">Need an account? A workspace administrator can create one for you.</p>
+      </ScreenCard>
+    </PublicLayout>
+  );
+}
+
+function SeedScreen() {
+  const navigate = useNavigate();
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [credentials, setCredentials] = useState<FirstSuperAdminCredentialsResponseDto | null>(null);
+  const status = useQuery({
+    queryKey: ["seed-status"],
+    queryFn: getSeedStatus,
+    retry: false,
+    refetchOnWindowFocus: true,
+    staleTime: 0,
+  });
+
+  const closeCredentials = useCallback(() => {
+    setCredentials(null);
+    navigate("/login", { replace: true });
+  }, [navigate]);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setSubmitting(true);
+    const form = event.currentTarget;
+    const data = new FormData(form);
+
+    try {
+      const result = await createFirstSuperAdmin({
+        username: String(data.get("username") ?? "").trim(),
+        setupToken: String(data.get("setupToken") ?? ""),
+      });
+      form.reset();
+      setCredentials(result);
+    } catch (caught) {
+      const latest = await status.refetch();
+      if (latest.data?.open === false) {
+        navigate("/login", { replace: true });
+        return;
+      }
+      setError(describeError(caught, "Setup could not be completed. Check the username and setup token, then try again."));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (status.data?.open === false && !credentials) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (status.isPending) {
+    return (
+      <PublicLayout>
+        <Card className="public-card status-card" role="status">
+          <p className="eyebrow">First launch</p>
+          <h1>Checking workspace setup</h1>
+          <p className="page-description">Checking whether Super Admin setup is open.</p>
+        </Card>
+      </PublicLayout>
+    );
+  }
+
+  if (status.isError || !status.data?.open) {
+    return (
+      <PublicLayout>
+        <Card className="public-card status-card">
+          <p className="eyebrow">First launch</p>
+          <h1>Setup status unavailable</h1>
+          <p className="page-description" role="alert">
+            {describeError(status.error, "The setup status could not be checked. Retry before entering a setup token.")}
+          </p>
+          <div className="status-card-actions">
+            <Button onClick={() => void status.refetch()} variant="outline">Retry</Button>
+            <Link className="text-link" to="/login">Go to sign in</Link>
+          </div>
+        </Card>
+      </PublicLayout>
+    );
+  }
+
+  return (
+    <PublicLayout headerInert={Boolean(credentials)}>
+      <ScreenCard
+        blocked={Boolean(credentials)}
+        description="Create the first Super Admin account for this Convox workspace."
+        eyebrow="First launch"
+        title="Set up your workspace"
+      >
+        <form className="public-form" onSubmit={handleSubmit}>
+          <label className="form-field" htmlFor="seed-username">
+            <span>Username</span>
+            <input
+              autoComplete="username"
+              id="seed-username"
+              maxLength={64}
+              name="username"
+              placeholder="Choose a username"
+              required
+            />
+          </label>
+          <label className="form-field" htmlFor="seed-token">
+            <span>Setup token</span>
+            <input
+              autoComplete="off"
+              id="seed-token"
+              name="setupToken"
+              placeholder="Enter the configured setup token"
+              required
+              type="password"
+            />
+          </label>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <Button className="public-submit" disabled={submitting} type="submit">
+            {submitting ? "Creating account…" : "Create Super Admin"}
+          </Button>
+        </form>
+        <p className="public-footer">The server generates your temporary password and shows it once.</p>
+      </ScreenCard>
+      {credentials && (
+        <TemporaryCredentialsDialog
+          credentials={credentials}
+          description="The initial password appears only in this dialog. Copy and store it before continuing."
+          dismissLabel="Continue to sign in"
+          eyebrow="Super Admin created"
+          onClose={closeCredentials}
+          passwordLabel="Initial password"
+          title="Save your sign-in details"
+        />
+      )}
+    </PublicLayout>
+  );
+}
+
+const PASSWORD_RULES = [
+  { label: "At least 10 characters", test: (value: string) => value.length >= 10 },
+  { label: "An uppercase letter", test: (value: string) => /[A-Z]/.test(value) },
+  { label: "A lowercase letter", test: (value: string) => /[a-z]/.test(value) },
+  { label: "A number", test: (value: string) => /[0-9]/.test(value) },
+  { label: "A special character", test: (value: string) => /[^A-Za-z0-9]/.test(value) },
+];
+
+function OnboardingScreen() {
+  const navigate = useNavigate();
+  const { signOut, startSession } = useDemoSession();
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const dialog = document.getElementById("onboarding-required-dialog");
+    const focusable = () =>
+      Array.from(dialog?.querySelectorAll<HTMLElement>("input:not([disabled]), button:not([disabled]), a[href]") ?? []);
+    focusable()[0]?.focus();
+
+    function handleTab(event: KeyboardEvent) {
+      if (event.key !== "Tab") return;
+      const controls = focusable();
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", handleTab);
+    return () => document.removeEventListener("keydown", handleTab);
+  }, []);
+
+  async function handleSignOut() {
+    try {
+      await signOut();
+    } catch {
+      // The local session is cleared even if the revocation request fails.
+    }
+    navigate("/login", { replace: true });
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    const invalidRule = PASSWORD_RULES.find((rule) => !rule.test(newPassword));
+    if (invalidRule) {
+      setError(PASSWORD_POLICY_TEXT);
+      return;
+    }
+    if (newPassword === String(new FormData(event.currentTarget).get("currentPassword") ?? "")) {
+      setError("Choose a new password that is different from your current password.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("New password and confirmation do not match.");
+      return;
+    }
+
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setSubmitting(true);
+    try {
+      const session = await completeOnboarding({
+        fullName: String(data.get("fullName") ?? "").trim(),
+        preferredName: String(data.get("preferredName") ?? "").trim() || undefined,
+        email: String(data.get("email") ?? "").trim(),
+        currentPassword: String(data.get("currentPassword") ?? ""),
+        newPassword,
+        confirmPassword,
+      });
+      startSession(session);
+      form.reset();
+      setNewPassword("");
+      setConfirmPassword("");
+      navigate("/inbox", { replace: true });
+    } catch (caught) {
+      setError(describeError(caught, "Onboarding could not be completed. Check your details and try again."));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <PublicLayout>
+      <ScreenCard
+        description="Complete your profile and replace the temporary password before using the inbox."
+        dialog
+        eyebrow="Required first sign-in"
+        title="Complete your profile"
+      >
+        <div className="onboarding-lock-note" role="status">
+          Your account has limited access until you finish this step.
+        </div>
+        <form className="public-form onboarding-form" onSubmit={handleSubmit}>
+          <label className="form-field" htmlFor="onboarding-full-name">
+            <span>Full name</span>
+            <input
+              autoComplete="name"
+              defaultValue=""
+              id="onboarding-full-name"
+              maxLength={160}
+              name="fullName"
+              placeholder="Your full name"
+              required
+            />
+          </label>
+          <label className="form-field" htmlFor="onboarding-preferred-name">
+            <span>Preferred name <span className="optional-label">Optional</span></span>
+            <input
+              autoComplete="nickname"
+              id="onboarding-preferred-name"
+              maxLength={80}
+              name="preferredName"
+              placeholder="What should we call you?"
+            />
+          </label>
+          <label className="form-field" htmlFor="onboarding-email">
+            <span>Email</span>
+            <input
+              autoComplete="email"
+              id="onboarding-email"
+              maxLength={320}
+              name="email"
+              placeholder="you@example.com"
+              required
+              type="email"
+            />
+          </label>
+          <label className="form-field" htmlFor="onboarding-current-password">
+            <span>Current password</span>
+            <input
+              autoComplete="current-password"
+              id="onboarding-current-password"
+              name="currentPassword"
+              placeholder="Your temporary password"
+              required
+              type="password"
+            />
+          </label>
+          <label className="form-field" htmlFor="onboarding-new-password">
+            <span>New password</span>
+            <input
+              autoComplete="new-password"
+              aria-describedby="password-policy-copy"
+              id="onboarding-new-password"
+              name="newPassword"
+              onChange={(event) => setNewPassword(event.target.value)}
+              placeholder="Create a new password"
+              required
+              type="password"
+              value={newPassword}
+            />
+          </label>
+          <div className="password-policy">
+            <p id="password-policy-copy">{PASSWORD_POLICY_TEXT}</p>
+            <ul aria-label="Password requirements" aria-live="polite">
+              {PASSWORD_RULES.map((rule) => {
+                const valid = rule.test(newPassword);
+                return (
+                  <li className={valid ? "is-valid" : ""} key={rule.label}>
+                    <span aria-hidden="true">{valid ? "✓" : "○"}</span>
+                    {rule.label}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <label className="form-field" htmlFor="onboarding-confirm-password">
+            <span>Confirm new password</span>
+            <input
+              autoComplete="new-password"
+              id="onboarding-confirm-password"
+              name="confirmPassword"
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              placeholder="Type the new password again"
+              required
+              type="password"
+              value={confirmPassword}
+            />
+          </label>
+          {confirmPassword && confirmPassword !== newPassword && (
+            <p className="field-error" role="status">Passwords do not match yet.</p>
+          )}
+          <div className="optional-linking-note">
+            <span>Facebook linking is optional and can be completed later in account settings.</span>
+          </div>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <Button className="public-submit" disabled={submitting} type="submit">
+            {submitting ? "Saving profile…" : "Save profile and continue"}
+          </Button>
+          <Button className="sign-out-button" disabled={submitting} onClick={() => void handleSignOut()} variant="ghost">
+            Sign out
+          </Button>
+        </form>
+      </ScreenCard>
+    </PublicLayout>
+  );
+}
+
+export function PublicScreen({ kind }: { kind: PublicScreenKind }) {
+  switch (kind) {
+    case "seed":
+      return <SeedScreen />;
+    case "onboarding":
+      return <OnboardingScreen />;
+    default:
+      return <LoginScreen />;
+  }
 }

@@ -1,17 +1,23 @@
 import { createContext, useContext } from "react";
-import type { UserRole } from "../types/api";
+import type {
+  AuthIdentityResponseDto,
+  AuthTokenResponseDto,
+  UserRole,
+} from "../types/api";
 
-export type DemoUser = {
-  id: string;
-  username: string;
-  fullName: string;
-  role: UserRole;
-};
+export type SessionUser = AuthIdentityResponseDto;
+export type DemoUser = SessionUser;
 
 export type DemoSessionContextValue = {
-  user: DemoUser | null;
+  user: SessionUser | null;
+  isDemo: boolean;
+  authSession: AuthTokenResponseDto | null;
+  needsOnboarding: boolean;
   demoRoleControls: boolean;
   setDemoRole: (role: UserRole) => void;
+  startSession: (session: AuthTokenResponseDto) => void;
+  clearSession: () => void;
+  signOut: () => Promise<void>;
 };
 
 export const DemoSessionContext = createContext<DemoSessionContextValue | null>(
@@ -25,3 +31,5 @@ export function useDemoSession() {
   }
   return context;
 }
+
+export const useSession = useDemoSession;

@@ -7,7 +7,6 @@ import {
   Menu,
   Moon,
   PanelLeftClose,
-  PanelLeftOpen,
   Settings,
   ShieldCheck,
   Sun,
@@ -109,7 +108,7 @@ function roleCanSee(item: NavItem, role: UserRole) {
 }
 
 export function AppShell() {
-  const { user, demoRoleControls, setDemoRole } = useDemoSession();
+  const { user, demoRoleControls, isDemo, setDemoRole } = useDemoSession();
   const sidebarCollapsed = useUiPreferences((state) => state.sidebarCollapsed);
   const toggleSidebar = useUiPreferences((state) => state.toggleSidebar);
   const location = useLocation();
@@ -150,6 +149,14 @@ export function AppShell() {
         location.pathname.startsWith(`${item.to}/`),
     )?.label ??
     (location.pathname.startsWith("/inbox") ? "My Inbox" : "Convox");
+  const displayName = user?.fullName?.trim() || user?.username || "Account";
+  const avatarInitials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -218,28 +225,37 @@ export function AppShell() {
         role={mobileOpen ? "dialog" : undefined}
       >
         <div className="sidebar-brand-row">
-          <Link className="brand" onClick={closeMobileNavigation} to="/inbox">
+          <Link
+            aria-label={
+              sidebarCollapsed && !mobileViewport
+                ? "Convox home and expand sidebar"
+                : "Convox home"
+            }
+            className="brand"
+            onClick={() => {
+              closeMobileNavigation();
+              if (sidebarCollapsed && !mobileViewport) toggleSidebar();
+            }}
+            title={sidebarCollapsed ? "Expand sidebar" : undefined}
+            to="/inbox"
+          >
             <span className="brand-mark" aria-hidden="true">
               C
             </span>
             <span className="brand-word">convox</span>
           </Link>
-          <Button
-            aria-label={
-              sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
-            }
-            className="sidebar-collapse-button desktop-only"
-            onClick={toggleSidebar}
-            size="icon"
-            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            variant="ghost"
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen aria-hidden="true" size={18} />
-            ) : (
+          {!sidebarCollapsed && (
+            <Button
+              aria-label="Collapse sidebar"
+              className="sidebar-collapse-button desktop-only"
+              onClick={toggleSidebar}
+              size="icon"
+              title="Collapse sidebar"
+              variant="ghost"
+            >
               <PanelLeftClose aria-hidden="true" size={18} />
-            )}
-          </Button>
+            </Button>
+          )}
           <Button
             aria-label="Close navigation menu"
             className="mobile-only drawer-close-button"
@@ -287,27 +303,22 @@ export function AppShell() {
         <div className="sidebar-footer">
           <div className="connection-status">
             <span className="connection-dot" aria-hidden="true" />
-            <span className="nav-link-label">Preview mode · offline</span>
+            <span className="nav-link-label">
+              {isDemo ? "Demo preview · no live data" : "Authenticated session"}
+            </span>
           </div>
           <Link
             aria-label="Open account and linking settings"
             className="sidebar-profile"
             onClick={closeMobileNavigation}
-            title={
-              sidebarCollapsed
-                ? `${user?.fullName ?? "Account"} · ${user ? ROLE_LABELS[user.role] : ""}`
-                : undefined
-            }
+            title={sidebarCollapsed ? `${displayName} · ${user ? ROLE_LABELS[user.role] : ""}` : undefined}
             to="/settings/account"
           >
             <span className="avatar" aria-hidden="true">
-              {user?.fullName
-                .split(" ")
-                .map((part) => part[0])
-                .join("") ?? "U"}
+              {avatarInitials || "U"}
             </span>
             <span className="profile-copy nav-link-label">
-              <strong>{user?.fullName ?? "Signed out"}</strong>
+              <strong>{displayName}</strong>
               <small>{user ? ROLE_LABELS[user.role] : "Account"}</small>
             </span>
             <ShieldCheck
@@ -368,15 +379,16 @@ export function AppShell() {
               </label>
             )}
             <ThemeToggle />
-            <Link className="topbar-account" to="/settings/account">
+            <Link
+              aria-label="Open account and linking settings"
+              className="topbar-account"
+              to="/settings/account"
+            >
               <span className="avatar avatar--small" aria-hidden="true">
-                {user?.fullName
-                  .split(" ")
-                  .map((part) => part[0])
-                  .join("") ?? "U"}
+                {avatarInitials || "U"}
               </span>
               <span className="topbar-account-name">
-                {user?.fullName ?? "Account"}
+                {displayName}
               </span>
             </Link>
           </div>

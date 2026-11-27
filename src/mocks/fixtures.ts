@@ -183,10 +183,13 @@ export const agentListFixture: AgentSummaryResponseDto[] = [
     updatedAt: timestamps.updatedAt,
     user: {
       id: '40000000-0000-4000-8000-000000000001',
+      username: 'taylor.kim',
       email: 'taylor@example.invalid',
       fullName: 'Taylor Kim',
+      preferredName: 'Taylor',
       role: 'AGENT',
       isActive: true,
+      mustChangePassword: false,
     },
   },
 ];
@@ -203,9 +206,9 @@ export const pageAgentMembershipFixture: PageAgentMembershipResponseDto = {
     acceptingConversations: true,
     maxActiveConversations: 10,
     user: {
-      id: agentListFixture[0].user.id,
-      email: agentListFixture[0].user.email,
-      fullName: agentListFixture[0].user.fullName,
+      id: '40000000-0000-4000-8000-000000000001',
+      email: 'taylor@example.invalid',
+      fullName: 'Taylor Kim',
       isActive: true,
     },
   },

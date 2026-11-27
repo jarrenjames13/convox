@@ -49,7 +49,9 @@ export type ApiErrorCode =
   | 'VALIDATION_ERROR';
 
 export interface LoginDto {
-  email: string;
+  identifier: string;
+  /** Temporary compatibility path; new clients should use identifier. */
+  email?: string;
   password: string;
 }
 
@@ -59,10 +61,13 @@ export interface RefreshTokenDto {
 
 export interface AuthIdentityResponseDto {
   id: UUID;
-  email: string;
-  fullName: string;
+  username: string;
+  email: string | null;
+  fullName: string | null;
+  preferredName: string | null;
   role: UserRole;
   isActive: boolean;
+  mustChangePassword: boolean;
 }
 
 export interface AuthTokenResponseDto {
@@ -81,6 +86,30 @@ export interface AuthMeResponseDto {
   user: AuthIdentityResponseDto;
 }
 
+export interface SeedStatusResponseDto {
+  open: boolean;
+}
+
+export interface CreateFirstSuperAdminDto {
+  setupToken: string;
+  username: string;
+}
+
+export interface FirstSuperAdminCredentialsResponseDto {
+  username: string;
+  role: 'SUPER_ADMIN';
+  temporaryPassword: string;
+}
+
+export interface CompleteOnboardingDto {
+  fullName: string;
+  preferredName?: string;
+  email: string;
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
 export interface ApiErrorDto {
   code: ApiErrorCode;
   message: string;
@@ -93,10 +122,13 @@ export interface ApiErrorResponseDto {
 
 export interface AgentUserSummaryDto {
   id: UUID;
-  email: string;
-  fullName: string;
+  username: string;
+  email: string | null;
+  fullName: string | null;
+  preferredName: string | null;
   role: UserRole;
   isActive: boolean;
+  mustChangePassword: boolean;
 }
 
 export interface AgentSummaryResponseDto {
@@ -113,10 +145,18 @@ export interface AgentSummaryResponseDto {
 export type AgentListResponseDto = AgentSummaryResponseDto[];
 
 export interface CreateAgentDto {
-  email: string;
-  fullName: string;
-  password: string;
+  username: string;
   maxActiveConversations?: number;
+}
+
+export interface CreateAgentCredentialsDto {
+  username: string;
+  temporaryPassword: string;
+}
+
+export interface CreateAgentResponseDto {
+  agent: AgentSummaryResponseDto;
+  credentials: CreateAgentCredentialsDto;
 }
 
 export interface SetPresenceDto {
@@ -150,6 +190,31 @@ export interface PageAgentUserResponseDto {
   email: string;
   fullName: string;
   isActive: boolean;
+}
+
+export interface CreateAdminDto {
+  username: string;
+}
+
+export interface AdminCreatedUserDto {
+  id: UUID;
+  username: string;
+  email: string | null;
+  fullName: string | null;
+  preferredName: string | null;
+  role: 'ADMIN';
+  isActive: boolean;
+  mustChangePassword: boolean;
+}
+
+export interface CreatedAdminCredentialsDto {
+  username: string;
+  temporaryPassword: string;
+}
+
+export interface CreateAdminResponseDto {
+  user: AdminCreatedUserDto;
+  credentials: CreatedAdminCredentialsDto;
 }
 
 export interface PageAgentProfileResponseDto {
@@ -201,7 +266,7 @@ export interface ConversationPageResponseDto {
 
 export interface ConversationAgentResponseDto {
   id: UUID;
-  fullName: string;
+  fullName: string | null;
   role: UserRole;
 }
 
@@ -266,7 +331,7 @@ export interface ConversationMessageListResponseDto {
 
 export interface ConversationAssignmentAgentResponseDto {
   id: UUID;
-  fullName: string;
+  fullName: string | null;
 }
 
 export interface ConversationAssignmentResponseDto {
