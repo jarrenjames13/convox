@@ -9,6 +9,9 @@ import type {
   CreateAgentResponseDto,
   CreateFirstSuperAdminDto,
   FirstSuperAdminCredentialsResponseDto,
+  FacebookLinkStatusResponseDto,
+  FacebookOAuthStartResponseDto,
+  FacebookSessionTicketDto,
   LoginDto,
   SeedStatusResponseDto,
 } from "../types/api";
@@ -107,6 +110,33 @@ export function completeOnboarding(input: CompleteOnboardingDto) {
     method: "PATCH",
     body: JSON.stringify(input),
   });
+}
+
+export function startFacebookLogin() {
+  return apiRequest<FacebookOAuthStartResponseDto>("/auth/facebook/login", {
+    method: "POST",
+  });
+}
+
+export function startFacebookLink() {
+  return apiRequest<FacebookOAuthStartResponseDto>("/auth/facebook/link", {
+    method: "POST",
+  });
+}
+
+export function exchangeFacebookSessionTicket(input: FacebookSessionTicketDto) {
+  return apiRequest<AuthTokenResponseDto>("/auth/facebook/session", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getFacebookLinkStatus() {
+  return apiRequest<FacebookLinkStatusResponseDto>("/auth/facebook/status");
+}
+
+export function unlinkFacebook() {
+  return apiRequest<void>("/auth/facebook/link", { method: "DELETE" });
 }
 
 export function createAgent(input: CreateAgentDto) {

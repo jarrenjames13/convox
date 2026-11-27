@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/app-shell";
+import { AccountPage } from "./components/account-page";
 import { InboxPreview } from "./components/inbox-preview";
 import { TeamPage } from "./components/team-page";
 import {
@@ -113,29 +114,6 @@ const PAGE_CONTENT: Record<
       },
     ],
   },
-  account: {
-    eyebrow: "My account",
-    title: "Account & Linking",
-    description:
-      "Update profile details and link a Facebook identity for sign-in.",
-    features: [
-      {
-        title: "Profile and password",
-        description:
-          "Complete required onboarding and keep credentials private.",
-      },
-      {
-        title: "Facebook sign-in",
-        description:
-          "Link or unlink a Facebook identity after confirming ownership.",
-      },
-      {
-        title: "Session controls",
-        description:
-          "Review sign-in state and securely end the current session.",
-      },
-    ],
-  },
 };
 
 function SessionGate() {
@@ -227,7 +205,11 @@ function AppRoutes() {
           />
           <Route
             path="settings/account"
-            element={<ContentPage pageKey="account" />}
+            element={
+              <RoleGate>
+                <AccountPage />
+              </RoleGate>
+            }
           />
         </Route>
       </Route>

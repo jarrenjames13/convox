@@ -166,6 +166,17 @@ a { color: inherit; }
 .team-account-form .button { width: 100%; min-height: 2.7rem; }
 .field-hint { color: var(--text-muted); font-size: 0.7rem; font-weight: 480; line-height: 1.4; }
 .demo-action-notice { border: 1px solid color-mix(in srgb, var(--warning) 30%, var(--border)); border-radius: 0.7rem; background: var(--warning-surface); color: var(--warning); padding: 0.75rem 0.9rem; margin: 0 0 1rem; font-size: 0.78rem; }
+.account-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.account-settings-card { display: grid; align-content: start; gap: 0.85rem; min-width: 0; padding: 1.25rem; }
+.account-settings-card h2 { margin: 0; color: var(--text); font-size: 1.08rem; font-weight: 730; letter-spacing: -0.02em; }
+.account-settings-card .eyebrow { margin-bottom: -0.55rem; }
+.account-settings-description, .account-status-note { margin: 0; color: var(--text-muted); font-size: 0.81rem; line-height: 1.5; }
+.account-details { display: grid; gap: 0.6rem; margin: 0; }
+.account-details > div { display: grid; grid-template-columns: minmax(5rem, 0.35fr) minmax(0, 1fr); gap: 0.8rem; }
+.account-details dt { color: var(--text-muted); font-size: 0.75rem; font-weight: 650; }
+.account-details dd { overflow-wrap: anywhere; margin: 0; color: var(--text); font-size: 0.78rem; }
+.account-signout-button { justify-self: start; margin-top: 0.25rem; }
+.account-link-state { display: grid; justify-items: start; gap: 0.75rem; }
 
 .inbox-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; }
 .inbox-preview-card { overflow: hidden; }
@@ -204,6 +215,10 @@ a { color: inherit; }
 .form-field input { width: 100%; min-height: 2.8rem; border: 1px solid var(--border); border-radius: 0.65rem; background: var(--surface); color: var(--text); padding: 0.65rem 0.8rem; font-size: 0.85rem; }
 .form-field input::placeholder { color: var(--text-muted); opacity: 0.8; }
 .public-submit { width: 100%; min-height: 2.85rem; margin-top: 0.3rem; }
+.facebook-auth-actions { display: grid; gap: 0.7rem; margin-top: 1rem; }
+.auth-separator { display: flex; align-items: center; gap: 0.7rem; margin: 0; color: var(--text-muted); font-size: 0.72rem; }
+.auth-separator::before, .auth-separator::after { height: 1px; flex: 1; background: var(--border); content: ""; }
+.facebook-auth-button { width: 100%; min-height: 2.85rem; }
 .form-notice, .public-placeholder { border: 1px solid var(--border); border-radius: 0.7rem; background: var(--surface); color: var(--text-muted); padding: 0.8rem; font-size: 0.78rem; }
 .form-notice { margin: 0; }
 .public-placeholder { display: grid; gap: 0.8rem; margin-top: 1.4rem; }
@@ -223,7 +238,8 @@ a { color: inherit; }
 .password-policy li span { color: var(--text-subtle); font-size: 0.8rem; font-weight: 800; }
 .password-policy li.is-valid { color: var(--success); }
 .password-policy li.is-valid span { color: var(--success); }
-.optional-linking-note { border-left: 3px solid var(--border); padding: 0.15rem 0 0.15rem 0.65rem; color: var(--text-muted); font-size: 0.75rem; }
+.optional-linking-note { display: grid; gap: 0.65rem; border-left: 3px solid var(--border); padding: 0.15rem 0 0.15rem 0.65rem; color: var(--text-muted); font-size: 0.75rem; }
+.optional-linking-note p { margin: 0; }
 .sign-out-button { justify-self: center; }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; overflow-y: auto; background: rgb(18 0 0 / 58%); padding: 1rem; backdrop-filter: blur(3px); }
 .credential-dialog { width: min(100%, 32rem); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-raised); box-shadow: 0 24px 80px rgb(0 0 0 / 30%); padding: 1.5rem; }
@@ -275,6 +291,7 @@ a { color: inherit; }
   .main-content { padding: 1.55rem 1rem 2.25rem; }
   .placeholder-grid { grid-template-columns: 1fr; }
   .team-account-grid { grid-template-columns: 1fr; }
+  .account-settings-grid { grid-template-columns: 1fr; }
   .placeholder-card { min-height: auto; }
   .build-notice { align-items: flex-start; padding: 1rem; }
   .build-notice .preview-badge { display: none; }

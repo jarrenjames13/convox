@@ -9,6 +9,7 @@ import {
   getSeedStatus,
   signIn,
 } from "../lib/api";
+import { useFacebookAuthFlow } from "../lib/facebook-auth";
 import { useDemoSession } from "../lib/session-context";
 import type { FirstSuperAdminCredentialsResponseDto } from "../types/api";
 import { TemporaryCredentialsDialog } from "./temporary-credentials-dialog";
@@ -87,11 +88,13 @@ function describeError(error: unknown, fallback: string) {
 function LoginScreen() {
   const navigate = useNavigate();
   const { startSession } = useDemoSession();
+  const facebook = useFacebookAuthFlow();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (facebook.pendingIntent !== null) return;
     setError("");
     setSubmitting(true);
     const data = new FormData(event.currentTarget);
@@ -142,10 +145,27 @@ function LoginScreen() {
             />
           </label>
           {error && <p className="form-error" role="alert">{error}</p>}
-          <Button className="public-submit" disabled={submitting} type="submit">
+          <Button
+            className="public-submit"
+            disabled={submitting || facebook.pendingIntent !== null}
+            type="submit"
+          >
             {submitting ? "Signing in…" : "Continue"}
           </Button>
         </form>
+        <div className="facebook-auth-actions">
+          <p className="auth-separator">or</p>
+          {facebook.error && <p className="form-error" role="alert">{facebook.error}</p>}
+          <Button
+            className="facebook-auth-button"
+            disabled={facebook.pendingIntent !== null}
+            onClick={() => void facebook.startLogin()}
+            type="button"
+            variant="outline"
+          >
+            {facebook.pendingIntent === "login" ? "Connecting to Facebook…" : "Continue with Facebook"}
+          </Button>
+        </div>
         <p className="public-footer">Need an account? A workspace administrator can create one for you.</p>
       </ScreenCard>
     </PublicLayout>
@@ -294,6 +314,7 @@ const PASSWORD_RULES = [
 function OnboardingScreen() {
   const navigate = useNavigate();
   const { signOut, startSession } = useDemoSession();
+  const facebook = useFacebookAuthFlow();
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -335,6 +356,7 @@ function OnboardingScreen() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (facebook.pendingIntent !== null) return;
     setError("");
     const invalidRule = PASSWORD_RULES.find((rule) => !rule.test(newPassword));
     if (invalidRule) {
@@ -476,13 +498,32 @@ function OnboardingScreen() {
             <p className="field-error" role="status">Passwords do not match yet.</p>
           )}
           <div className="optional-linking-note">
-            <span>Facebook linking is optional and can be completed later in account settings.</span>
+            <p>Facebook linking is optional. Link now or finish it later in account settings.</p>
+            {facebook.error && <p className="form-error" role="alert">{facebook.error}</p>}
+            {facebook.notice && <p className="form-notice" role="status">{facebook.notice}</p>}
+            <Button
+              disabled={facebook.pendingIntent !== null}
+              onClick={() => void facebook.startLink()}
+              type="button"
+              variant="outline"
+            >
+              {facebook.pendingIntent === "link" ? "Connecting to Facebook…" : "Link Facebook account"}
+            </Button>
           </div>
           {error && <p className="form-error" role="alert">{error}</p>}
-          <Button className="public-submit" disabled={submitting} type="submit">
+          <Button
+            className="public-submit"
+            disabled={submitting || facebook.pendingIntent !== null}
+            type="submit"
+          >
             {submitting ? "Saving profile…" : "Save profile and continue"}
           </Button>
-          <Button className="sign-out-button" disabled={submitting} onClick={() => void handleSignOut()} variant="ghost">
+          <Button
+            className="sign-out-button"
+            disabled={submitting || facebook.pendingIntent !== null}
+            onClick={() => void handleSignOut()}
+            variant="ghost"
+          >
             Sign out
           </Button>
         </form>

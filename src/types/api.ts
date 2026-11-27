@@ -110,6 +110,19 @@ export interface CompleteOnboardingDto {
   confirmPassword: string;
 }
 
+export interface FacebookOAuthStartResponseDto {
+  authorizationUrl: string;
+  callbackOrigin: string;
+}
+
+export interface FacebookLinkStatusResponseDto {
+  linked: boolean;
+}
+
+export interface FacebookSessionTicketDto {
+  ticket: string;
+}
+
 export interface ApiErrorDto {
   code: ApiErrorCode;
   message: string;
