@@ -6,7 +6,8 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  { ignores: ['dist', 'coverage', 'node_modules'] },
+  // The Expo app has its own TypeScript and runtime checks under mobile/.
+  { ignores: ['dist', 'coverage', 'node_modules', 'mobile/**'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],

@@ -1,0 +1,33 @@
+{
+  "name": "@convox/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "node_modules/expo/AppEntry.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "typecheck": "tsc --noEmit",
+    "check:dependencies": "expo install --check",
+    "export:android": "expo export --platform android --no-minify",
+    "eas:preview": "eas build --platform android --profile preview",
+    "eas:production": "eas build --platform android --profile production",
+    "test": "node --test tests/*.test.mjs",
+    "verify": "pnpm test && pnpm typecheck && pnpm check:dependencies && pnpm export:android"
+  },
+  "dependencies": {
+    "expo": "~58.0.0",
+    "expo-application": "~58.1.2",
+    "expo-constants": "~58.0.0",
+    "expo-crypto": "~58.0.9",
+    "expo-network": "~58.0.6",
+    "expo-secure-store": "~58.0.3",
+    "expo-system-ui": "~58.0.7",
+    "expo-updates": "~58.0.23",
+    "react": "19.3.0",
+    "react-native": "0.88.1"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "~5.9.3"
+  }
+}

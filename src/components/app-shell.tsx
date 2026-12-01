@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  Smartphone,
   Sun,
   Users,
   X,
@@ -40,7 +41,10 @@ const ADMIN_ROLES: UserRole[] = ["SUPER_ADMIN", "ADMIN"];
 const NAV_GROUPS: NavGroup[] = [
   {
     label: "Workspace",
-    items: [{ label: "My Inbox", to: "/inbox", icon: Inbox }],
+    items: [
+      { label: "My Inbox", to: "/inbox", icon: Inbox },
+      { label: "Mobile app", to: "/mobile-app", icon: Smartphone },
+    ],
   },
   {
     label: "Reports",

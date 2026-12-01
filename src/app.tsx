@@ -46,6 +46,11 @@ const QuickRepliesSettingsPage = lazy(() =>
     default: module.QuickRepliesSettingsPage,
   })),
 );
+const MobileReleasesPage = lazy(() =>
+  import("./components/mobile-releases").then((module) => ({
+    default: module.MobileReleasesPage,
+  })),
+);
 
 
 function SessionGate() {
@@ -130,6 +135,14 @@ function AppRoutes() {
         <Route element={<AppShell />}>
           <Route index element={<Navigate to="/inbox" replace />} />
           <Route path="inbox/:conversationId?" element={<InboxPreview />} />
+          <Route
+            path="mobile-app"
+            element={
+              <Suspense fallback={<ReportRouteLoading />}>
+                <MobileReleasesPage />
+              </Suspense>
+            }
+          />
           <Route
             path="dashboard"
             element={
