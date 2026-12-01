@@ -96,12 +96,15 @@ function message({ id, conversationId, content, direction, senderType, senderId,
 function createServer({
   expiredReplyWindow = false,
   sendStatuses = ['SENT'],
+  attemptLookupDelayMs = 0,
+  sendResponseDelayMs = 0,
 } = {}) {
   const selectedPageIds = new Map([[AGENT_ID, [PAGE_ONE_ID]]]);
   const assignments = [];
   const statusChanges = [];
   const sends = [];
   const attemptLookups = [];
+  const attemptLookupResponses = [];
   const attemptStatuses = new Map();
   const attemptMessages = new Map();
   const replyEligibilityLookups = [];
@@ -439,6 +442,9 @@ function createServer({
         const status = sendStatuses[
           Math.min(sends.length - 1, sendStatuses.length - 1)
         ];
+        if (sendResponseDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, sendResponseDelayMs));
+        }
         attemptStatuses.set(body.requestId, status);
         attemptMessages.set(
           body.requestId,
@@ -510,15 +516,20 @@ function createServer({
       if (method === 'GET' && /^message-attempts\//.test(action)) {
         const requestId = action.split('/')[1];
         attemptLookups.push(requestId);
+        const status = attemptStatuses.get(requestId) ?? 'PENDING';
+        if (status === 'PENDING' && attemptLookupDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, attemptLookupDelayMs));
+        }
+        attemptLookupResponses.push({ requestId, status });
         return {
           status: 200,
           body: {
             attempt: {
               id: '00000000-0000-4000-8000-000000000060',
               requestId,
-              status: attemptStatuses.get(requestId) ?? 'PENDING',
+              status,
               errorCode:
-                attemptStatuses.get(requestId) === 'FAILED'
+                status === 'FAILED'
                   ? 'FACEBOOK_SEND_FAILED'
                   : null,
               message: attemptMessages.get(requestId) ?? null,
@@ -537,6 +548,7 @@ function createServer({
     listQueries,
     sends,
     attemptLookups,
+    attemptLookupResponses,
     attemptStatuses,
     replyEligibilityLookups,
     statusChanges,
@@ -747,6 +759,8 @@ test('keeps a failed reply draft and retries the same text', async ({ page, cont
 test('checks an unknown reply status without offering or sending a duplicate', async ({ page, context }) => {
   const server = createServer({
     sendStatuses: ['UNKNOWN'],
+    attemptLookupDelayMs: 1500,
+    sendResponseDelayMs: 500,
   });
   await installSyntheticApi(context, server);
   await signIn(page);
@@ -760,6 +774,17 @@ test('checks an unknown reply status without offering or sending a duplicate', a
   await page.getByRole('button', { name: 'Send reply' }).click();
 
   await waitForSendStatus(server, 0, 'UNKNOWN');
+  const requestId = server.sends[0].requestId;
+  // The first status lookup starts while the send is still pending, then
+  // resolves after the UNKNOWN send response. It must not restore stale state.
+  await expect
+    .poll(
+      () => server.attemptLookupResponses.some(
+        (lookup) => lookup.requestId === requestId && lookup.status === 'PENDING',
+      ),
+      { timeout: 15_000 },
+    )
+    .toBe(true);
   await expect(
     page.getByText('We couldn\'t confirm whether your reply was sent. Check its status before sending again.', { exact: true }),
   ).toBeVisible({ timeout: 15_000 });

@@ -28,6 +28,7 @@ test('password recovery request always shows the neutral confirmation', async ({
 
   await page.goto('/login');
   await page.getByRole('link', { name: 'Forgot password?' }).click();
+  await expect(page).toHaveURL(/\/forgot-password$/);
   await page.getByLabel('Username or email').fill('recovery-agent@example.test');
   await page.getByRole('button', { name: 'Send reset link' }).click();
 

@@ -916,8 +916,18 @@ export function InboxPreview() {
       file
         ? sendConversationMediaMessage(targetId, { text, requestId, file })
         : sendConversationMessage(targetId, { text, requestId }),
-    onSuccess: (result, variables) => {
+    onSuccess: async (result, variables) => {
       const attempt = result.attempt;
+      const attemptQueryKey = [
+        "conversation-message-attempt",
+        variables.userId,
+        variables.conversationId,
+        variables.requestId,
+      ] as const;
+      // A status lookup can start while the send is still PENDING. Discard
+      // that older response before applying the send result so it cannot
+      // overwrite a newer SENT, FAILED, or UNKNOWN state.
+      await queryClient.cancelQueries({ queryKey: attemptQueryKey });
       persistAttempt(variables.storageKey, {
         id: attempt.id,
         requestId: attempt.requestId,
@@ -951,8 +961,18 @@ export function InboxPreview() {
           queryKey: ["agent-inbox-pages", variables.userId],
         });
       }
+      if (attempt.status === "PENDING" || attempt.status === "UNKNOWN") {
+        void queryClient.invalidateQueries({ queryKey: attemptQueryKey });
+      }
     },
-    onError: (error, variables) => {
+    onError: async (error, variables) => {
+      const attemptQueryKey = [
+        "conversation-message-attempt",
+        variables.userId,
+        variables.conversationId,
+        variables.requestId,
+      ] as const;
+      await queryClient.cancelQueries({ queryKey: attemptQueryKey });
       if (
         user?.role === "AGENT" &&
         (errorStatus(error) === 403 || errorStatus(error) === 404)
@@ -982,6 +1002,9 @@ export function InboxPreview() {
         isMedia: Boolean(variables.file),
         submittedFileName: variables.file?.name ?? null,
       });
+      if (!isDefinitiveFailure) {
+        void queryClient.invalidateQueries({ queryKey: attemptQueryKey });
+      }
     },
   });
 
