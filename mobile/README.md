@@ -16,7 +16,7 @@ pnpm verify
 pnpm exec expo start
 ```
 
-For the Android emulator, the local API example is `http://10.0.2.2:3000/api/v1`. A physical device must use the development machine's reachable address. Production builds must use HTTPS. The app refuses to sign in when the API base is empty; no test credentials or endpoints are bundled.
+For the Android emulator, the local API example is `http://10.0.2.2:3000/api/v1`. A physical device must use the development machine's reachable address. Development profiles allow HTTP for local APIs. The production EAS profile requires an absolute HTTPS API URL and fails during config evaluation if it is missing or invalid. The app refuses to sign in when the API base is empty; no test credentials or endpoints are bundled.
 
 The access token stays in memory. The refresh token is stored with `expo-secure-store` and rotated through `/auth/refresh`. Conversation and message data are fetched from the API on demand and are not persisted locally. A `403` or `404` while a thread is open clears its displayed messages and returns an access-change explanation. Replies require a fresh `/reply-eligibility` result and use the API's idempotent request ID; uncertain attempts are checked by ID and never resent automatically.
 
