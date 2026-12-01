@@ -368,6 +368,15 @@ a { color: inherit; }
 .inbox-thread-contact h2 { overflow: hidden; margin: 0; color: var(--text); font-size: 0.95rem; font-weight: 730; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-thread-contact p { margin: 0.18rem 0 0; color: var(--text-muted); font-size: 0.7rem; }
 .inbox-thread-summary { display: grid; justify-items: end; gap: 0.35rem; color: var(--text-muted); font-size: 0.68rem; text-align: right; }
+.inbox-thread-actions { display: flex; min-width: 0; align-items: end; justify-content: space-between; gap: 0.65rem; border-bottom: 1px solid var(--border); padding: 0.65rem 0; }
+.inbox-thread-actions__status, .inbox-thread-actions__assignment { display: flex; min-width: 0; align-items: end; gap: 0.55rem; }
+.inbox-thread-actions__assignment { margin-left: auto; }
+.inbox-thread-actions__assignment .button { flex: 0 0 auto; min-height: 2.15rem; font-size: 0.75rem; }
+.inbox-thread-assign { display: grid; min-width: min(13rem, 40vw); gap: 0.25rem; color: var(--text-muted); font-size: 0.65rem; font-weight: 650; }
+.inbox-thread-assign select { min-height: 2.15rem; border: 1px solid var(--border); border-radius: 0.55rem; background: var(--surface); color: var(--text); padding: 0.35rem 0.55rem; font: inherit; font-size: 0.74rem; }
+.inbox-thread-assign select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.inbox-thread-actions__hint, .inbox-thread-action-notice { margin: 0; color: var(--text-muted); font-size: 0.7rem; }
+.inbox-thread-action-notice { border-left: 3px solid var(--success); padding: 0.25rem 0.55rem; }
 .inbox-history-toolbar { display: flex; min-height: 3.2rem; align-items: center; justify-content: space-between; gap: 0.6rem; color: var(--text-muted); font-size: 0.72rem; font-weight: 670; }
 .inbox-history-toolbar .button { flex: 0 0 auto; }
 .inbox-message-list { min-height: 0; flex: 1; max-height: calc(100vh - 21rem); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 0.75rem; background: color-mix(in srgb, var(--surface) 70%, var(--surface-raised)); padding: 0.9rem; }
@@ -481,6 +490,9 @@ a { color: inherit; }
   .inbox-mobile-back { display: inline-flex; justify-self: start; min-height: 2.2rem; padding: 0.35rem 0.5rem; }
   .inbox-thread-header { grid-template-columns: 1fr; justify-items: start; }
   .inbox-thread-summary { grid-template-columns: auto 1fr; justify-items: start; align-items: center; text-align: left; }
+  .inbox-thread-actions { align-items: stretch; flex-direction: column; }
+  .inbox-thread-actions__assignment { width: 100%; margin-left: 0; }
+  .inbox-thread-assign { flex: 1; }
   .page-settings-grid { grid-template-columns: 1fr; }
   .page-settings-form-row { grid-template-columns: 1fr; }
   .page-sync-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

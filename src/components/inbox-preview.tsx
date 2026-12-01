@@ -16,12 +16,15 @@ import {
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
+  assignConversation,
+  changeConversationStatus,
   getConversationMessageAttempt,
   getConversationReplyEligibility,
   getConversation,
   getFacebookPages,
   getAccessToken,
   getMyInboxPages,
+  getPageAgentMemberships,
   listConversationMessages,
   listConversations,
   markConversationRead,
@@ -42,6 +45,7 @@ import type {
   ConversationSummaryResponseDto,
   AgentInboxPagesResponseDto,
   FacebookPageListResponseDto,
+  PageAgentMembershipListResponseDto,
   MessageAttemptStatus,
 } from "../types/api";
 import { AgentPagePicker } from "./agent-page-picker";
@@ -411,6 +415,13 @@ export function InboxPreview() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<ConversationStatus | "">("");
   const [pageId, setPageId] = useState("");
+  const [assignmentSelection, setAssignmentSelection] =
+    useState<KeyedValue<string>>({ key: null, value: "" });
+  const [threadActionFeedback, setThreadActionFeedback] = useState<{
+    conversationId: string;
+    kind: "notice" | "error";
+    message: string;
+  } | null>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [needsReplyOnly, setNeedsReplyOnly] = useState(false);
   const [overdueOnly, setOverdueOnly] = useState(false);
@@ -511,6 +522,10 @@ export function InboxPreview() {
     const timeout = window.setTimeout(() => setSearch(searchInput.trim()), 250);
     return () => window.clearTimeout(timeout);
   }, [searchInput]);
+
+  useEffect(() => {
+    setThreadActionFeedback(null);
+  }, [conversationId]);
 
   useEffect(() => {
     if (user?.role === "AGENT" && status === "UNASSIGNED") setStatus("");
@@ -653,6 +668,19 @@ export function InboxPreview() {
         ? 5_000
         : false,
     refetchIntervalInBackground: false,
+  });
+
+  const isSupervisor = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
+  const pageAgentMembershipsQuery = useQuery({
+    queryKey: ["page-agents", conversationQuery.data?.pageId],
+    queryFn: (): Promise<PageAgentMembershipListResponseDto> =>
+      getPageAgentMemberships(conversationQuery.data!.pageId),
+    enabled: Boolean(
+      user &&
+        isSupervisor &&
+        !isDemo &&
+        conversationQuery.data?.pageId,
+    ),
   });
 
   const messagesQuery = useInfiniteQuery({
@@ -908,6 +936,75 @@ export function InboxPreview() {
           ? error.message
           : "Delivery could not be confirmed. We will check the send status before offering another send.",
         submittedText: variables.text,
+      });
+    },
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: ({ conversationId: targetId, status: nextStatus }: {
+      conversationId: string;
+      status: ConversationStatus;
+    }) => changeConversationStatus(targetId, { status: nextStatus }),
+    onSuccess: async (updatedConversation, variables) => {
+      if (user?.id) {
+        queryClient.setQueryData(
+          ["conversation", user.id, isDemo, variables.conversationId],
+          updatedConversation,
+        );
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["conversations", user.id] }),
+          queryClient.invalidateQueries({
+            queryKey: ["reply-eligibility", user.id, isDemo, variables.conversationId],
+          }),
+          queryClient.invalidateQueries({ queryKey: ["agent-inbox-pages", user.id] }),
+        ]);
+      }
+      setThreadActionFeedback({
+        conversationId: variables.conversationId,
+        kind: "notice",
+        message: "Conversation status updated.",
+      });
+    },
+    onError: (error, variables) => {
+      setThreadActionFeedback({
+        conversationId: variables.conversationId,
+        kind: "error",
+        message: errorMessage(error, "Conversation status could not be updated."),
+      });
+    },
+  });
+
+  const assignmentMutation = useMutation({
+    mutationFn: ({ conversationId: targetId, agentId }: {
+      conversationId: string;
+      agentId: string;
+    }) => assignConversation(targetId, { agentId }),
+    onSuccess: async (outcome, variables) => {
+      if (user?.id) {
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: ["conversation", user.id, isDemo, variables.conversationId],
+          }),
+          queryClient.invalidateQueries({ queryKey: ["conversations", user.id] }),
+          queryClient.invalidateQueries({ queryKey: ["agent-inbox-pages", user.id] }),
+          queryClient.invalidateQueries({ queryKey: ["page-agents"] }),
+        ]);
+      }
+      setAssignmentSelection({ key: variables.conversationId, value: variables.agentId });
+      setThreadActionFeedback({
+        conversationId: variables.conversationId,
+        kind: "notice",
+        message:
+          outcome.status === "unchanged"
+            ? "This conversation is already assigned to that agent."
+            : "Conversation assigned.",
+      });
+    },
+    onError: (error, variables) => {
+      setThreadActionFeedback({
+        conversationId: variables.conversationId,
+        kind: "error",
+        message: errorMessage(error, "Conversation could not be assigned."),
       });
     },
   });
@@ -1477,6 +1574,125 @@ export function InboxPreview() {
                   </span>
                 </div>
               </header>
+
+              <div className="inbox-thread-actions" aria-label="Conversation actions">
+                <div className="inbox-thread-actions__status">
+                  {(["ASSIGNED", "IN_PROGRESS", "WAITING_CUSTOMER"] as ConversationStatus[]).includes(conversation.status) && (
+                    <Button
+                      aria-label="Resolve conversation"
+                      disabled={statusMutation.isPending || isThreadAccessRevoked}
+                      onClick={() => {
+                        setThreadActionFeedback(null);
+                        statusMutation.mutate({ conversationId: conversation.id, status: "RESOLVED" });
+                      }}
+                      variant="outline"
+                    >
+                      {statusMutation.isPending ? "Updating…" : "Resolve"}
+                    </Button>
+                  )}
+                  {conversation.status === "RESOLVED" && isSupervisor && (
+                    <Button
+                      aria-label="Close conversation"
+                      disabled={statusMutation.isPending}
+                      onClick={() => {
+                        setThreadActionFeedback(null);
+                        statusMutation.mutate({ conversationId: conversation.id, status: "CLOSED" });
+                      }}
+                      variant="outline"
+                    >
+                      {statusMutation.isPending ? "Updating…" : "Close"}
+                    </Button>
+                  )}
+                </div>
+
+                {isSupervisor && !isDemo && (
+                  <div className="inbox-thread-actions__assignment">
+                    {pageAgentMembershipsQuery.isError ? (
+                      <p className="inbox-thread-actions__hint" role="status">
+                        Page agents could not be loaded. Assignment is unavailable.
+                      </p>
+                    ) : (
+                      <>
+                        <label className="inbox-thread-assign" htmlFor="inbox-thread-assign-agent">
+                          <span>Assign to</span>
+                          <select
+                            aria-label="Assign conversation to agent"
+                            disabled={pageAgentMembershipsQuery.isPending || assignmentMutation.isPending}
+                            id="inbox-thread-assign-agent"
+                            onChange={(event) => setAssignmentSelection({
+                              key: conversation.id,
+                              value: event.target.value,
+                            })}
+                            value={
+                              assignmentSelection.key === conversation.id
+                                ? assignmentSelection.value
+                                : conversation.assignedAgentId ?? ""
+                            }
+                          >
+                            <option value="">Choose an agent</option>
+                            {conversation.assignedAgentId &&
+                              !pageAgentMembershipsQuery.data?.some(
+                                (membership) => membership.agentId === conversation.assignedAgentId,
+                              ) && (
+                                <option value={conversation.assignedAgentId}>
+                                  Current assignee · {conversation.assignedAgent?.fullName || "Agent"}
+                                </option>
+                              )}
+                            {(pageAgentMembershipsQuery.data ?? [])
+                              .filter((membership) => membership.isEnabled && membership.agent.user.isActive)
+                              .map((membership) => {
+                                const agent = membership.agent.user;
+                                const name =
+                                  agent.fullName?.trim() ||
+                                  [agent.firstName, agent.lastName].filter(Boolean).join(" ") ||
+                                  "Agent";
+                                return (
+                                  <option key={membership.agentId} value={membership.agentId}>
+                                    {name}
+                                  </option>
+                                );
+                              })}
+                          </select>
+                        </label>
+                        <Button
+                          aria-label="Assign conversation"
+                          disabled={
+                            pageAgentMembershipsQuery.isPending ||
+                            assignmentMutation.isPending ||
+                            !(
+                              assignmentSelection.key === conversation.id
+                                ? assignmentSelection.value
+                                : conversation.assignedAgentId
+                            ) ||
+                            (assignmentSelection.key === conversation.id
+                              ? assignmentSelection.value
+                              : conversation.assignedAgentId) === conversation.assignedAgentId
+                          }
+                          onClick={() => {
+                            const agentId = assignmentSelection.key === conversation.id
+                              ? assignmentSelection.value
+                              : conversation.assignedAgentId;
+                            if (!agentId) return;
+                            setThreadActionFeedback(null);
+                            assignmentMutation.mutate({ conversationId: conversation.id, agentId });
+                          }}
+                          variant="outline"
+                        >
+                          {assignmentMutation.isPending ? "Assigning…" : "Assign"}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+              {threadActionFeedback?.conversationId === conversation.id && (
+                <p
+                  className={threadActionFeedback.kind === "error" ? "inbox-inline-error" : "inbox-thread-action-notice"}
+                  role={threadActionFeedback.kind === "error" ? "alert" : "status"}
+                >
+                  {threadActionFeedback.message}
+                </p>
+              )}
 
               <div className="inbox-history-toolbar">
                 <span>Message history</span>

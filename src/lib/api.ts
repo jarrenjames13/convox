@@ -5,6 +5,8 @@ import type {
   AgentListResponseDto,
   AgentInboxPagesResponseDto,
   AssignPageAgentDto,
+  AssignConversationDto,
+  AssignmentOutcomeResponseDto,
   CompleteOnboardingDto,
   ConversationDetailResponseDto,
   ConversationListResponseDto,
@@ -27,6 +29,7 @@ import type {
   ListConversationMessagesQueryDto,
   ListConversationsQueryDto,
   CreateMessageAttemptDto,
+  ChangeConversationStatusDto,
   PageAgentMembershipListResponseDto,
   PageAgentRemovalResultDto,
   PageConnectionCheckResponseDto,
@@ -312,6 +315,26 @@ export function listConversations(input: ListConversationsQueryDto = {}) {
   if (input.limit !== undefined) query.set("limit", String(input.limit));
   const suffix = query.size ? `?${query.toString()}` : "";
   return apiRequest<ConversationListResponseDto>(`/conversations${suffix}`);
+}
+
+export function assignConversation(
+  conversationId: string,
+  input: AssignConversationDto,
+) {
+  return apiRequest<AssignmentOutcomeResponseDto>(
+    `/conversations/${encodeURIComponent(conversationId)}/assign`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function changeConversationStatus(
+  conversationId: string,
+  input: ChangeConversationStatusDto,
+) {
+  return apiRequest<ConversationDetailResponseDto>(
+    `/conversations/${encodeURIComponent(conversationId)}/status`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
 }
 
 export function getConversation(conversationId: string) {
