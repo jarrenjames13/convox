@@ -1,99 +1,32 @@
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/app-shell";
 import { AccountPage } from "./components/account-page";
 import { FacebookPagesSettingsPage } from "./components/facebook-pages-settings";
 import { InboxPreview } from "./components/inbox-preview";
 import { TeamPage } from "./components/team-page";
-import {
-  PagePlaceholder,
-  type PlaceholderFeature,
-} from "./components/page-placeholder";
+import { PagePlaceholder } from "./components/page-placeholder";
 import { PublicScreen } from "./components/public-screen";
 import type { UserRole } from "./types/api";
 import { useDemoSession } from "./lib/session-context";
 
 const ADMIN_ROLES: UserRole[] = ["SUPER_ADMIN", "ADMIN"];
+const DashboardReport = lazy(() =>
+  import("./components/reports/dashboard-report").then((module) => ({
+    default: module.DashboardReport,
+  })),
+);
+const PageTelemetryReport = lazy(() =>
+  import("./components/reports/page-telemetry-report").then((module) => ({
+    default: module.PageTelemetryReport,
+  })),
+);
+const AgentHandoffsReport = lazy(() =>
+  import("./components/reports/agent-handoffs-report").then((module) => ({
+    default: module.AgentHandoffsReport,
+  })),
+);
 
-const PAGE_CONTENT: Record<
-  string,
-  {
-    eyebrow: string;
-    title: string;
-    description: string;
-    features: PlaceholderFeature[];
-    roles?: UserRole[];
-  }
-> = {
-  dashboard: {
-    eyebrow: "Overview",
-    title: "Dashboard",
-    description:
-      "A shared view of Messenger activity, response times, and current queue health.",
-    roles: ADMIN_ROLES,
-    features: [
-      {
-        title: "Cross-Page activity",
-        description: "Period totals and reply source breakdowns.",
-      },
-      {
-        title: "Live needs-reply queue",
-        description: "Pending counts stay independent of report date filters.",
-      },
-      {
-        title: "Agent workload",
-        description: "Current assignments and selected-period reply figures.",
-      },
-    ],
-  },
-  telemetry: {
-    eyebrow: "Reports",
-    title: "Page Telemetry",
-    description:
-      "Page-level activity, response measures, unanswered work, and connection health.",
-    roles: ADMIN_ROLES,
-    features: [
-      {
-        title: "Page and date filters",
-        description:
-          "Include the reporting time zone and business-day boundary.",
-      },
-      {
-        title: "Response measures",
-        description:
-          "Show first response, typical wait, and reply-time ranges.",
-      },
-      {
-        title: "Page health",
-        description: "Track sync progress and the last successful import.",
-      },
-    ],
-  },
-  handoffs: {
-    eyebrow: "Reports",
-    title: "Agent Handoffs",
-    description:
-      "Review automatic timeout handoffs by original agent and actual transfer date.",
-    roles: ADMIN_ROLES,
-    features: [
-      {
-        title: "Timeout transfers",
-        description:
-          "Keep automatic reply-timeout events separate from manual transfers.",
-      },
-      {
-        title: "Wait details",
-        description:
-          "See the wait start, deadline, transfer time, and saved threshold.",
-      },
-      {
-        title: "Overdue work",
-        description:
-          "Show conversations still waiting for an eligible replacement separately.",
-      },
-    ],
-  },
-};
 
 function SessionGate() {
   const { user, needsOnboarding, isRestoringSession } = useDemoSession();
@@ -150,14 +83,6 @@ function RoleGate({
   return children;
 }
 
-function ContentPage({ pageKey }: { pageKey: keyof typeof PAGE_CONTENT }) {
-  const page = PAGE_CONTENT[pageKey];
-  return (
-    <RoleGate roles={page.roles}>
-      <PagePlaceholder {...page} />
-    </RoleGate>
-  );
-}
 
 function AppRoutes() {
   return (
@@ -171,15 +96,33 @@ function AppRoutes() {
           <Route path="inbox/:conversationId?" element={<InboxPreview />} />
           <Route
             path="dashboard"
-            element={<ContentPage pageKey="dashboard" />}
+            element={
+              <RoleGate roles={ADMIN_ROLES}>
+                <Suspense fallback={<ReportRouteLoading />}>
+                  <DashboardReport />
+                </Suspense>
+              </RoleGate>
+            }
           />
           <Route
             path="reports/page-telemetry"
-            element={<ContentPage pageKey="telemetry" />}
+            element={
+              <RoleGate roles={ADMIN_ROLES}>
+                <Suspense fallback={<ReportRouteLoading />}>
+                  <PageTelemetryReport />
+                </Suspense>
+              </RoleGate>
+            }
           />
           <Route
             path="reports/agent-handoffs"
-            element={<ContentPage pageKey="handoffs" />}
+            element={
+              <RoleGate roles={ADMIN_ROLES}>
+                <Suspense fallback={<ReportRouteLoading />}>
+                  <AgentHandoffsReport />
+                </Suspense>
+              </RoleGate>
+            }
           />
           <Route
             path="team"
@@ -209,6 +152,14 @@ function AppRoutes() {
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+  );
+}
+
+function ReportRouteLoading() {
+  return (
+    <div className="route-screen" role="status">
+      Loading report…
+    </div>
   );
 }
 
