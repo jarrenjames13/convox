@@ -144,6 +144,7 @@ function LoginScreen() {
               type="password"
             />
           </label>
+          <p className="public-footer"><Link to="/forgot-password">Forgot password?</Link></p>
           {error && <p className="form-error" role="alert">{error}</p>}
           <Button
             className="public-submit"

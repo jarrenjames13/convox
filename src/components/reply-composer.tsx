@@ -1,6 +1,7 @@
-import { LoaderCircle, RotateCw, Send } from "lucide-react";
-import { useId, type FormEvent } from "react";
+import { LoaderCircle, Paperclip, RotateCw, Send, X } from "lucide-react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "./ui/button";
+import { QuickRepliesPicker } from "./quick-replies-picker";
 import "./reply-composer.css";
 
 export type ReplyStatus = "idle" | "pending" | "sent" | "failed" | "unknown";
@@ -11,11 +12,14 @@ export type ReplyEligibility = {
 };
 
 export type ReplyComposerProps = {
+  pageId: string;
   pageName: string;
   eligibility: ReplyEligibility;
   draft: string;
+  selectedFile: File | null;
   onDraftChange: (draft: string) => void;
-  onSend: (draft: string) => void | Promise<void>;
+  onFileChange: (file: File | null) => void;
+  onSend: (draft: string, file: File | null) => void | Promise<void>;
   status: ReplyStatus;
   statusMessage?: string | null;
   onRetry?: () => void | Promise<void>;
@@ -30,28 +34,38 @@ const DEFAULT_STATUS_MESSAGES: Partial<Record<ReplyStatus, string>> = {
 };
 
 export function ReplyComposer({
+  pageId,
   pageName,
   eligibility,
   draft,
+  selectedFile,
   onDraftChange,
+  onFileChange,
   onSend,
   status,
   statusMessage,
   onRetry,
 }: ReplyComposerProps) {
   const textareaId = useId();
+  const fileInputId = useId();
   const eligibilityId = useId();
+  const separateMessageId = useId();
   const statusId = useId();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
   const eligibilityMessage = eligibility.reason?.trim();
   const visibleStatusMessage =
     statusMessage?.trim() || DEFAULT_STATUS_MESSAGES[status] || "";
+  const cannotCombineTextAndFile = Boolean(selectedFile && draft.trim());
   const canSend =
     eligibility.allowed &&
-    draft.trim().length > 0 &&
+    (draft.trim().length > 0 || Boolean(selectedFile)) &&
+    !cannotCombineTextAndFile &&
     status !== "pending" &&
     status !== "unknown";
   const describedBy = [
     !eligibility.allowed && eligibilityMessage ? eligibilityId : null,
+    cannotCombineTextAndFile ? separateMessageId : null,
     visibleStatusMessage ? statusId : null,
   ]
     .filter(Boolean)
@@ -60,7 +74,18 @@ export function ReplyComposer({
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSend) return;
-    void onSend(draft);
+    void onSend(draft, selectedFile);
+  }
+
+  function handleFileChange(file: File | null) {
+    if (file && file.size > 25 * 1024 * 1024) {
+      setFileError("Attachments must be 25 MB or smaller.");
+      onFileChange(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    setFileError(null);
+    onFileChange(file);
   }
 
   const retryLabel = status === "unknown" ? "Check status" : "Retry";
@@ -73,6 +98,12 @@ export function ReplyComposer({
     >
       <div className="reply-composer__heading">
         <p className="reply-composer__page-label">Replying as {pageName}</p>
+        <QuickRepliesPicker
+          onSelect={(content) =>
+            onDraftChange(draft.trim() ? `${draft.trimEnd()}\n${content}` : content)
+          }
+          pageId={pageId}
+        />
       </div>
 
       <label className="sr-only" htmlFor={textareaId}>
@@ -87,6 +118,39 @@ export function ReplyComposer({
         placeholder="Write a reply…"
         value={draft}
       />
+
+      <div className="reply-composer__attachment-row">
+        <label className="reply-composer__attachment-picker" htmlFor={fileInputId}>
+          <Paperclip aria-hidden="true" size={15} />
+          <span>Attach media</span>
+          <input
+            accept=".jpg,.jpeg,.png,.gif,.mp4,.mp3,image/jpeg,image/png,image/gif,video/mp4,audio/mpeg"
+            aria-label="Attach media"
+            className="reply-composer__file-input"
+            id={fileInputId}
+            onChange={(event) => handleFileChange(event.target.files?.[0] ?? null)}
+            ref={fileInputRef}
+            type="file"
+          />
+        </label>
+        {selectedFile && (
+          <div className="reply-composer__attachment-preview">
+            <Paperclip aria-hidden="true" size={14} />
+            <span title={selectedFile.name}>
+              {selectedFile.name} · {formatFileSize(selectedFile.size)}
+            </span>
+            <Button
+              aria-label="Remove attachment"
+              onClick={() => handleFileChange(null)}
+              size="icon"
+              type="button"
+              variant="ghost"
+            >
+              <X aria-hidden="true" size={14} />
+            </Button>
+          </div>
+        )}
+      </div>
 
       {visibleStatusMessage && (
         <p
@@ -103,6 +167,17 @@ export function ReplyComposer({
       {!eligibility.allowed && eligibilityMessage && (
         <p className="reply-composer__eligibility" id={eligibilityId}>
           {eligibilityMessage}
+        </p>
+      )}
+
+      {cannotCombineTextAndFile && (
+        <p className="reply-composer__eligibility" id={separateMessageId}>
+          Send text and an attachment as separate replies.
+        </p>
+      )}
+      {fileError && (
+        <p className="reply-composer__status reply-composer__status--failed" role="alert">
+          {fileError}
         </p>
       )}
 
@@ -130,4 +205,10 @@ export function ReplyComposer({
       </div>
     </form>
   );
+}
+
+function formatFileSize(size: number) {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(0)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }

@@ -29,6 +29,7 @@ import {
   listConversations,
   markConversationRead,
   sendConversationMessage,
+  sendConversationMediaMessage,
   updateMyInboxPages,
 } from "../lib/api";
 import { useSession } from "../lib/session-context";
@@ -83,6 +84,8 @@ type StoredMessageAttempt = {
   statusMessage: string | null;
   submittedText: string;
   draftCleared?: boolean;
+  isMedia?: boolean;
+  submittedFileName?: string | null;
 };
 
 type SendMessageVariables = {
@@ -91,6 +94,7 @@ type SendMessageVariables = {
   storageKey: string;
   requestId: string;
   text: string;
+  file: File | null;
 };
 
 type KeyedValue<T> = { key: string | null; value: T };
@@ -157,6 +161,11 @@ function normalizeStoredAttempt(
     submittedText:
       typeof attempt.submittedText === "string" ? attempt.submittedText : "",
     draftCleared: attempt.draftCleared === true,
+    isMedia: attempt.isMedia === true,
+    submittedFileName:
+      typeof attempt.submittedFileName === "string"
+        ? attempt.submittedFileName
+        : null,
   };
 }
 
@@ -267,15 +276,22 @@ function previewFor(conversation: ConversationSummaryResponseDto) {
 
 function messageFallback(message: ConversationMessageResponseDto) {
   if (message.content?.trim()) return message.content;
+  const attachment = message.metadata?.attachment;
+  const fileName =
+    typeof attachment === "object" && attachment !== null && "fileName" in attachment &&
+    typeof attachment.fileName === "string"
+      ? attachment.fileName
+      : null;
+  const attachmentSuffix = fileName ? ` · ${fileName}` : " · preview unavailable";
   switch (message.messageType) {
     case "IMAGE":
-      return "Photo attachment · preview unavailable";
+      return `Photo attachment${attachmentSuffix}`;
     case "VIDEO":
-      return "Video attachment · preview unavailable";
+      return `Video attachment${attachmentSuffix}`;
     case "AUDIO":
-      return "Audio attachment · preview unavailable";
+      return `Audio attachment${attachmentSuffix}`;
     case "FILE":
-      return "File attachment · preview unavailable";
+      return `File attachment${attachmentSuffix}`;
     case "STICKER":
       return "Sticker · preview unavailable";
     default:
@@ -431,6 +447,8 @@ export function InboxPreview() {
     key: null,
     value: "",
   });
+  const [attachmentState, setAttachmentState] =
+    useState<KeyedValue<File | null>>({ key: null, value: null });
   const [attemptState, setAttemptState] =
     useState<KeyedValue<StoredMessageAttempt | null>>({
       key: null,
@@ -475,6 +493,10 @@ export function InboxPreview() {
       ? attemptState.value
       : readStoredAttempt(activeStorageKey)
     : null;
+  const selectedFile =
+    activeStorageKey && attachmentState.key === activeStorageKey
+      ? attachmentState.value
+      : null;
 
   const persistAttempt = useCallback(
     (key: string, value: StoredMessageAttempt) => {
@@ -501,9 +523,19 @@ export function InboxPreview() {
     },
     [activeStorageKey],
   );
+  const updateAttachment = useCallback(
+    (file: File | null) => {
+      if (!activeStorageKey) return;
+      setAttachmentState({ key: activeStorageKey, value: file });
+    },
+    [activeStorageKey],
+  );
   useEffect(() => {
     if (!activeStorageKey) {
       if (draftState.key !== null) setDraftState({ key: null, value: "" });
+      if (attachmentState.key !== null) {
+        setAttachmentState({ key: null, value: null });
+      }
       if (attemptState.key !== null) setAttemptState({ key: null, value: null });
       return;
     }
@@ -516,7 +548,7 @@ export function InboxPreview() {
         value: readStoredAttempt(activeStorageKey),
       });
     }
-  }, [activeStorageKey, attemptState.key, draftState.key]);
+  }, [activeStorageKey, attemptState.key, attachmentState.key, draftState.key]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => setSearch(searchInput.trim()), 250);
@@ -880,8 +912,10 @@ export function InboxPreview() {
   ]);
 
   const sendMessageMutation = useMutation({
-    mutationFn: ({ conversationId: targetId, text, requestId }: SendMessageVariables) =>
-      sendConversationMessage(targetId, { text, requestId }),
+    mutationFn: ({ conversationId: targetId, text, requestId, file }: SendMessageVariables) =>
+      file
+        ? sendConversationMediaMessage(targetId, { text, requestId, file })
+        : sendConversationMessage(targetId, { text, requestId }),
     onSuccess: (result, variables) => {
       const attempt = result.attempt;
       persistAttempt(variables.storageKey, {
@@ -891,8 +925,17 @@ export function InboxPreview() {
         errorCode: attempt.errorCode,
         statusMessage: attemptMessage(attempt.message),
         submittedText: variables.text,
+        isMedia: Boolean(variables.file),
+        submittedFileName: variables.file?.name ?? null,
       });
       if (attempt.status === "SENT") {
+        if (variables.file) {
+          setAttachmentState((current) =>
+            current.key === variables.storageKey
+              ? { key: variables.storageKey, value: null }
+              : current,
+          );
+        }
         void queryClient.invalidateQueries({
           queryKey: [
             "conversation-messages",
@@ -936,6 +979,8 @@ export function InboxPreview() {
           ? error.message
           : "Delivery could not be confirmed. We will check the send status before offering another send.",
         submittedText: variables.text,
+        isMedia: Boolean(variables.file),
+        submittedFileName: variables.file?.name ?? null,
       });
     },
   });
@@ -1009,7 +1054,7 @@ export function InboxPreview() {
     },
   });
 
-  function sendDraft(text: string) {
+  function sendDraft(text: string, file: File | null = selectedFile) {
     if (!user?.id || !conversationId || !activeStorageKey || isDemo) return;
     if (
       sendMessageMutation.isPending ||
@@ -1018,6 +1063,11 @@ export function InboxPreview() {
     ) {
       return;
     }
+    if (file && text.trim()) {
+      setSendSetupError("Send text and an attachment as separate replies.");
+      return;
+    }
+    if (!text.trim() && !file) return;
     let requestId: string;
     try {
       requestId = createRequestId();
@@ -1032,6 +1082,8 @@ export function InboxPreview() {
       errorCode: null,
       statusMessage: null,
       submittedText: text,
+      isMedia: Boolean(file),
+      submittedFileName: file?.name ?? null,
     });
     sendMessageMutation.mutate({
       userId: user.id,
@@ -1039,6 +1091,7 @@ export function InboxPreview() {
       storageKey: activeStorageKey,
       requestId,
       text,
+      file,
     });
   }
 
@@ -1049,7 +1102,14 @@ export function InboxPreview() {
       return;
     }
     if (activeAttempt.status === "FAILED") {
-      sendDraft(activeAttempt.submittedText || draft);
+      if (
+        activeAttempt.isMedia &&
+        (!selectedFile || selectedFile.name !== activeAttempt.submittedFileName)
+      ) {
+        setSendSetupError("Choose the same attachment again to retry this send.");
+        return;
+      }
+      sendDraft(activeAttempt.submittedText || draft, selectedFile);
     }
   }
 
@@ -1107,6 +1167,8 @@ export function InboxPreview() {
       statusMessage: attemptMessage(polledAttempt.message),
       submittedText: activeAttempt.submittedText,
       draftCleared: activeAttempt.draftCleared,
+      isMedia: activeAttempt.isMedia,
+      submittedFileName: activeAttempt.submittedFileName,
     };
     if (
       activeAttempt.id === nextAttempt.id &&
@@ -1119,6 +1181,13 @@ export function InboxPreview() {
     }
     persistAttempt(activeStorageKey, nextAttempt);
     if (nextAttempt.status === "SENT" && user?.id) {
+      if (nextAttempt.isMedia) {
+        setAttachmentState((current) =>
+          current.key === activeStorageKey
+            ? { key: activeStorageKey, value: null }
+            : current,
+        );
+      }
       void queryClient.invalidateQueries({
         queryKey: ["conversation-messages", user.id, isDemo, conversationId],
       });
@@ -1798,7 +1867,10 @@ export function InboxPreview() {
                 <ReplyComposer
                   draft={draft}
                   eligibility={composerEligibility}
+                  pageId={conversation.page.id}
+                  selectedFile={selectedFile}
                   onDraftChange={updateDraft}
+                  onFileChange={updateAttachment}
                   onRetry={
                     activeAttempt?.status === "FAILED" || activeAttempt?.status === "UNKNOWN"
                       ? retryOrCheckAttempt

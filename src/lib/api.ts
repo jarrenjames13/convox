@@ -90,7 +90,9 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const headers = new Headers(init.headers);
   if (!headers.has("Accept")) headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type"))
+  const isFormData =
+    typeof FormData !== "undefined" && init.body instanceof FormData;
+  if (init.body && !isFormData && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
 
@@ -393,4 +395,18 @@ export function revokeRefreshToken(refreshToken: string) {
     method: "POST",
     body: JSON.stringify({ refreshToken }),
   });
+}
+
+export function sendConversationMediaMessage(
+  conversationId: string,
+  input: { text: string; requestId: string; file: File },
+) {
+  const body = new FormData();
+  body.append("requestId", input.requestId);
+  body.append("text", input.text);
+  body.append("file", input.file, input.file.name);
+  return apiRequest<ConversationMessageAttemptResponseDto>(
+    `/conversations/${encodeURIComponent(conversationId)}/media`,
+    { method: "POST", body },
+  );
 }

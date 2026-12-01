@@ -1,6 +1,7 @@
 import {
   Activity,
   ArrowLeftRight,
+  ClipboardList,
   Inbox,
   LayoutDashboard,
   Menu,
@@ -62,6 +63,12 @@ const NAV_GROUPS: NavGroup[] = [
         icon: ArrowLeftRight,
         roles: ADMIN_ROLES,
       },
+      {
+        label: "Audit log",
+        to: "/audit-log",
+        icon: ClipboardList,
+        roles: ADMIN_ROLES,
+      },
     ],
   },
   {
@@ -73,6 +80,12 @@ const NAV_GROUPS: NavGroup[] = [
         to: "/settings/pages",
         icon: Settings,
         roles: ["SUPER_ADMIN"],
+      },
+      {
+        label: "Quick replies",
+        to: "/settings/quick-replies",
+        icon: ClipboardList,
+        roles: ADMIN_ROLES,
       },
     ],
   },

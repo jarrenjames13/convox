@@ -26,6 +26,26 @@ const AgentHandoffsReport = lazy(() =>
     default: module.AgentHandoffsReport,
   })),
 );
+const AuditViewer = lazy(() =>
+  import("./components/audit-viewer").then((module) => ({
+    default: module.AuditViewer,
+  })),
+);
+const PasswordRecoveryRequestScreen = lazy(() =>
+  import("./components/password-recovery-request").then((module) => ({
+    default: module.PasswordRecoveryRequestScreen,
+  })),
+);
+const PasswordResetScreen = lazy(() =>
+  import("./components/password-reset").then((module) => ({
+    default: module.PasswordResetScreen,
+  })),
+);
+const QuickRepliesSettingsPage = lazy(() =>
+  import("./components/quick-replies-settings").then((module) => ({
+    default: module.QuickRepliesSettingsPage,
+  })),
+);
 
 
 function SessionGate() {
@@ -88,6 +108,22 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginRoute />} />
+      <Route
+        path="/forgot-password"
+        element={
+          <Suspense fallback={<ReportRouteLoading />}>
+            <PasswordRecoveryRequestScreen />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/reset-password"
+        element={
+          <Suspense fallback={<ReportRouteLoading />}>
+            <PasswordResetScreen />
+          </Suspense>
+        }
+      />
       <Route path="/seed" element={<PublicScreen kind="seed" />} />
       <Route path="/onboarding" element={<OnboardingRoute />} />
       <Route element={<SessionGate />}>
@@ -129,6 +165,26 @@ function AppRoutes() {
             element={
               <RoleGate roles={ADMIN_ROLES}>
                 <TeamPage />
+              </RoleGate>
+            }
+          />
+          <Route
+            path="audit-log"
+            element={
+              <RoleGate roles={ADMIN_ROLES}>
+                <Suspense fallback={<ReportRouteLoading />}>
+                  <AuditViewer />
+                </Suspense>
+              </RoleGate>
+            }
+          />
+          <Route
+            path="settings/quick-replies"
+            element={
+              <RoleGate roles={ADMIN_ROLES}>
+                <Suspense fallback={<ReportRouteLoading />}>
+                  <QuickRepliesSettingsPage />
+                </Suspense>
               </RoleGate>
             }
           />
