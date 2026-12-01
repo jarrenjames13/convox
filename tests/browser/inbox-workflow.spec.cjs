@@ -93,11 +93,18 @@ function message({ id, conversationId, content, direction, senderType, senderId,
   };
 }
 
-function createServer({ expiredReplyWindow = false } = {}) {
+function createServer({
+  expiredReplyWindow = false,
+  sendStatuses = ['SENT'],
+} = {}) {
   const selectedPageIds = new Map([[AGENT_ID, [PAGE_ONE_ID]]]);
   const assignments = [];
   const statusChanges = [];
   const sends = [];
+  const attemptLookups = [];
+  const attemptStatuses = new Map();
+  const attemptMessages = new Map();
+  const replyEligibilityLookups = [];
   const listQueries = [];
   let sentReply = null;
 
@@ -410,6 +417,7 @@ function createServer({ expiredReplyWindow = false } = {}) {
         return { status: 200, body: detail(record) };
       }
       if (method === 'GET' && action === 'reply-eligibility') {
+        replyEligibilityLookups.push(record.id);
         return { status: 200, body: record.eligibility };
       }
       if (method === 'POST' && action === 'read') {
@@ -428,7 +436,15 @@ function createServer({ expiredReplyWindow = false } = {}) {
       }
       if (method === 'POST' && action === 'messages') {
         sends.push({ conversationId: record.id, ...body });
-        if (!sentReply) {
+        const status = sendStatuses[
+          Math.min(sends.length - 1, sendStatuses.length - 1)
+        ];
+        attemptStatuses.set(body.requestId, status);
+        attemptMessages.set(
+          body.requestId,
+          status === 'FAILED' ? 'Meta rejected the reply.' : null,
+        );
+        if (status === 'SENT' && !sentReply) {
           sentReply = message({
             id: REPLY_MESSAGE_ID,
             conversationId: record.id,
@@ -446,9 +462,9 @@ function createServer({ expiredReplyWindow = false } = {}) {
             attempt: {
               id: '00000000-0000-4000-8000-000000000060',
               requestId: body.requestId,
-              status: 'SENT',
-              errorCode: null,
-              message: null,
+              status,
+              errorCode: status === 'FAILED' ? 'FACEBOOK_SEND_FAILED' : null,
+              message: attemptMessages.get(body.requestId),
             },
           },
         };
@@ -493,15 +509,19 @@ function createServer({ expiredReplyWindow = false } = {}) {
       }
       if (method === 'GET' && /^message-attempts\//.test(action)) {
         const requestId = action.split('/')[1];
+        attemptLookups.push(requestId);
         return {
           status: 200,
           body: {
             attempt: {
               id: '00000000-0000-4000-8000-000000000060',
               requestId,
-              status: 'SENT',
-              errorCode: null,
-              message: null,
+              status: attemptStatuses.get(requestId) ?? 'PENDING',
+              errorCode:
+                attemptStatuses.get(requestId) === 'FAILED'
+                  ? 'FACEBOOK_SEND_FAILED'
+                  : null,
+              message: attemptMessages.get(requestId) ?? null,
             },
           },
         };
@@ -516,6 +536,9 @@ function createServer({ expiredReplyWindow = false } = {}) {
     assignments,
     listQueries,
     sends,
+    attemptLookups,
+    attemptStatuses,
+    replyEligibilityLookups,
     statusChanges,
   };
 }
@@ -538,6 +561,33 @@ async function signIn(page, username = 'browser-agent') {
   await page.getByLabel('Password').fill('synthetic-password');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page).toHaveURL(/\/inbox(?:\/[^/]+)?$/);
+}
+
+async function waitForReplyEligibility(page, server, allowed = true, afterCount = 0) {
+  await expect
+    .poll(
+      () =>
+        server.replyEligibilityLookups.filter(
+          (conversationId) => conversationId === CONVERSATION_ONE_ID,
+        ).length,
+      { timeout: 15_000 },
+    )
+    .toBeGreaterThan(afterCount);
+  if (!allowed) {
+    await expect(page.getByRole('button', { name: 'Send reply' })).toBeDisabled({
+      timeout: 15_000,
+    });
+  }
+}
+
+async function waitForSendStatus(server, index, status) {
+  await expect
+    .poll(() => server.sends.length, { timeout: 15_000 })
+    .toBeGreaterThan(index);
+  const requestId = server.sends[index]?.requestId;
+  await expect
+    .poll(() => server.attemptStatuses.get(requestId), { timeout: 15_000 })
+    .toBe(status);
 }
 
 test('agent filters assigned work, pages history, replies once, and resolves the conversation', async ({ page, context }) => {
@@ -564,13 +614,16 @@ test('agent filters assigned work, pages history, replies once, and resolves the
   await expect(page.getByText('Replying as Convox Support')).toBeVisible();
   const history = page.getByRole('region', { name: 'Conversation message history' });
   await expect(history.getByText('Latest customer question', { exact: true })).toBeVisible();
+  await waitForReplyEligibility(page, server);
   await page.getByRole('button', { name: 'Load older messages' }).click();
   await expect(history.getByText('Earlier customer question', { exact: true })).toBeVisible();
 
   const reply = 'Thanks for contacting Convox Support.';
   await page.getByLabel('Reply message').fill(reply);
+  await expect(page.getByRole('button', { name: 'Send reply' })).toBeEnabled();
   await page.getByRole('button', { name: 'Send reply' }).click();
-  await expect(page.getByText('Reply sent.')).toBeVisible();
+  await waitForSendStatus(server, 0, 'SENT');
+  await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(history.getByText(reply, { exact: true })).toHaveCount(1);
   expect(server.sends).toHaveLength(1);
   expect(server.sends[0].text).toBe(reply);
@@ -617,7 +670,108 @@ test('server reply eligibility shows a reason and disables sending after the rep
   await signIn(page);
   await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
 
+  await waitForReplyEligibility(page, server, false);
   await expect(page.getByText('The Messenger reply window has expired.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send reply' })).toBeDisabled();
   expect(server.sends).toHaveLength(0);
+});
+
+test('keeps an unsent reply draft after reloading the assigned conversation', async ({ page, context }) => {
+  const server = createServer();
+  await installSyntheticApi(context, server);
+  await signIn(page);
+  await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
+
+  await waitForReplyEligibility(page, server);
+  const draft = 'Draft that should remain after a refresh.';
+  await page.getByLabel('Reply message').fill(draft);
+  const lookupsBeforeReload = server.replyEligibilityLookups.filter(
+    (conversationId) => conversationId === CONVERSATION_ONE_ID,
+  ).length;
+  await page.reload();
+
+  await expect(page.getByRole('heading', { name: 'Synthetic Customer' })).toBeVisible();
+  await waitForReplyEligibility(page, server, true, lookupsBeforeReload);
+  await expect(page.getByLabel('Reply message')).toHaveValue(draft);
+  await expect(page.getByRole('button', { name: 'Send reply' })).toBeEnabled();
+  expect(server.sends).toHaveLength(0);
+});
+
+test('shows a pending state and keeps Send disabled while Meta delivery is unresolved', async ({ page, context }) => {
+  const server = createServer({
+    sendStatuses: ['PENDING'],
+  });
+  await installSyntheticApi(context, server);
+  await signIn(page);
+  await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
+
+  await waitForReplyEligibility(page, server);
+  const reply = 'A reply that is still being sent.';
+  await page.getByLabel('Reply message').fill(reply);
+  await expect(page.getByRole('button', { name: 'Send reply' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Send reply' }).click();
+
+  await waitForSendStatus(server, 0, 'PENDING');
+  await expect(page.getByText('Sending reply…', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Send reply' })).toBeDisabled();
+  await expect.poll(() => server.attemptLookups.length).toBeGreaterThan(0);
+  expect(server.sends).toHaveLength(1);
+  expect(server.sends[0].text).toBe(reply);
+});
+
+test('keeps a failed reply draft and retries the same text', async ({ page, context }) => {
+  const server = createServer({ sendStatuses: ['FAILED', 'SENT'] });
+  await installSyntheticApi(context, server);
+  await signIn(page);
+  await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
+
+  await waitForReplyEligibility(page, server);
+  const reply = 'Retry this reply after a confirmed failure.';
+  const composer = page.getByLabel('Reply message');
+  await composer.fill(reply);
+  await expect(page.getByRole('button', { name: 'Send reply' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Send reply' }).click();
+
+  await waitForSendStatus(server, 0, 'FAILED');
+  await expect(page.getByText('Meta rejected the reply.', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(composer).toHaveValue(reply);
+  await expect(page.getByRole('button', { name: 'Retry' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Retry' }).click();
+
+  await waitForSendStatus(server, 1, 'SENT');
+  await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 15_000 });
+  const history = page.getByRole('region', { name: 'Conversation message history' });
+  await expect(history.getByText(reply, { exact: true })).toHaveCount(1);
+  expect(server.sends.map((send) => send.text)).toEqual([reply, reply]);
+});
+
+test('checks an unknown reply status without offering or sending a duplicate', async ({ page, context }) => {
+  const server = createServer({
+    sendStatuses: ['UNKNOWN'],
+  });
+  await installSyntheticApi(context, server);
+  await signIn(page);
+  await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
+
+  await waitForReplyEligibility(page, server);
+  const reply = 'The outcome of this send is not yet known.';
+  const composer = page.getByLabel('Reply message');
+  await composer.fill(reply);
+  await expect(page.getByRole('button', { name: 'Send reply' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Send reply' }).click();
+
+  await waitForSendStatus(server, 0, 'UNKNOWN');
+  await expect(
+    page.getByText('We couldn\'t confirm whether your reply was sent. Check its status before sending again.', { exact: true }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(composer).toHaveValue(reply);
+  await expect(page.getByRole('button', { name: 'Send reply' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Check status' })).toBeEnabled();
+  const lookupsBeforeCheck = server.attemptLookups.length;
+  await page.getByRole('button', { name: 'Check status' }).click();
+  await expect
+    .poll(() => server.attemptLookups.length, { timeout: 15_000 })
+    .toBeGreaterThan(lookupsBeforeCheck);
+
+  expect(server.sends).toHaveLength(1);
+  expect(server.sends[0].text).toBe(reply);
 });
