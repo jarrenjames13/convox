@@ -22,6 +22,7 @@ import * as SecureStore from "expo-secure-store";
 import * as Updates from "expo-updates";
 import Constants from "expo-constants";
 import { ConvoxApiClient, ApiError } from "./lib/api-client.mjs";
+import { getStartupAccess } from "./lib/startup-access.mjs";
 import { evaluateUpdatePolicy } from "./lib/update-policy.mjs";
 
 const apiBaseUrl = Constants.expoConfig?.extra?.apiBaseUrl || "";
@@ -106,6 +107,7 @@ export default function App() {
   const [policy, setPolicy] = useState(null);
   const [policyError, setPolicyError] = useState("");
   const [policyLoading, setPolicyLoading] = useState(false);
+  const [initialPolicyCheckComplete, setInitialPolicyCheckComplete] = useState(false);
   const [dismissedOptional, setDismissedOptional] = useState(false);
   const [pages, setPages] = useState([]);
   const [selectedPageId, setSelectedPageId] = useState(null);
@@ -129,7 +131,12 @@ export default function App() {
   activeConversationRef.current = activeConversation;
 
   const updateState = evaluateUpdatePolicy(policy, Application.nativeBuildVersion);
-  const blockingUpdate = updateState.blocked;
+  const startupAccess = getStartupAccess({
+    policyCheckComplete: initialPolicyCheckComplete,
+    policy,
+    installedBuild: Application.nativeBuildVersion,
+  });
+  const blockingUpdate = startupAccess === "blocked";
   const optionalUpdate = updateState.optional && !dismissedOptional;
 
   const routeSession = useCallback((sessionUser) => {
@@ -163,6 +170,7 @@ export default function App() {
     } finally {
       policyCheckInFlight.current = false;
       setPolicyLoading(false);
+      setInitialPolicyCheckComplete(true);
     }
   }, []);
 
@@ -472,7 +480,13 @@ export default function App() {
     );
   }
 
-  if (!authReady || screen === "loading") return <LoadingScreen />;
+  if (!authReady || startupAccess === "checking" || screen === "loading") {
+    return (
+      <LoadingScreen
+        label={initialPolicyCheckComplete ? "Restoring session…" : "Checking for updates…"}
+      />
+    );
+  }
 
   if (screen === "login") {
     return (

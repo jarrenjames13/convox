@@ -43,6 +43,12 @@ const ACTIONS = [
   "message.sent",
   "message.send_failed",
   "message.send_unknown",
+  "mobile_release.draft_created",
+  "mobile_release.verification_rejected",
+  "mobile_release.verified_manually",
+  "mobile_release.published",
+  "mobile_release.download_opened",
+  "mobile_update_policy.changed",
   "webhook.receipt_replayed",
 ] as const;
 
@@ -58,6 +64,8 @@ const RESOURCE_TYPES = [
   "message_send_attempt",
   "password_recovery",
   "webhook_event_receipt",
+  "mobile_release",
+  "mobile_update_policy",
 ] as const;
 
 const LOCAL_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
