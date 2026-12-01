@@ -1,5 +1,6 @@
 const easProjectId = process.env.EAS_PROJECT_ID || undefined;
-const apiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL || "";
+const { getApiBaseUrl } = require("./src/lib/build-config.cjs");
+const apiBaseUrl = getApiBaseUrl(process.env);
 
 module.exports = {
   name: "Convox",
