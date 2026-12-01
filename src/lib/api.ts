@@ -399,11 +399,19 @@ export function revokeRefreshToken(refreshToken: string) {
 
 export function sendConversationMediaMessage(
   conversationId: string,
-  input: { text: string; requestId: string; file: File },
+  input: {
+    text: string;
+    requestId: string;
+    file: File;
+    humanAgentConfirmed?: boolean;
+  },
 ) {
   const body = new FormData();
   body.append("requestId", input.requestId);
   body.append("text", input.text);
+  if (input.humanAgentConfirmed) {
+    body.append("humanAgentConfirmed", "true");
+  }
   body.append("file", input.file, input.file.name);
   return apiRequest<ConversationMessageAttemptResponseDto>(
     `/conversations/${encodeURIComponent(conversationId)}/media`,

@@ -85,6 +85,7 @@ type StoredMessageAttempt = {
   submittedText: string;
   draftCleared?: boolean;
   isMedia?: boolean;
+  humanAgentConfirmed?: boolean;
   submittedFileName?: string | null;
 };
 
@@ -95,6 +96,7 @@ type SendMessageVariables = {
   requestId: string;
   text: string;
   file: File | null;
+  humanAgentConfirmed: boolean;
 };
 
 type KeyedValue<T> = { key: string | null; value: T };
@@ -162,6 +164,7 @@ function normalizeStoredAttempt(
       typeof attempt.submittedText === "string" ? attempt.submittedText : "",
     draftCleared: attempt.draftCleared === true,
     isMedia: attempt.isMedia === true,
+    humanAgentConfirmed: attempt.humanAgentConfirmed === true,
     submittedFileName:
       typeof attempt.submittedFileName === "string"
         ? attempt.submittedFileName
@@ -912,10 +915,10 @@ export function InboxPreview() {
   ]);
 
   const sendMessageMutation = useMutation({
-    mutationFn: ({ conversationId: targetId, text, requestId, file }: SendMessageVariables) =>
+    mutationFn: ({ conversationId: targetId, text, requestId, file, humanAgentConfirmed }: SendMessageVariables) =>
       file
-        ? sendConversationMediaMessage(targetId, { text, requestId, file })
-        : sendConversationMessage(targetId, { text, requestId }),
+        ? sendConversationMediaMessage(targetId, { text, requestId, file, humanAgentConfirmed })
+        : sendConversationMessage(targetId, { text, requestId, humanAgentConfirmed }),
     onSuccess: async (result, variables) => {
       const attempt = result.attempt;
       const attemptQueryKey = [
@@ -936,6 +939,7 @@ export function InboxPreview() {
         statusMessage: attemptMessage(attempt.message),
         submittedText: variables.text,
         isMedia: Boolean(variables.file),
+        humanAgentConfirmed: variables.humanAgentConfirmed,
         submittedFileName: variables.file?.name ?? null,
       });
       if (attempt.status === "SENT") {
@@ -1000,6 +1004,7 @@ export function InboxPreview() {
           : "Delivery could not be confirmed. We will check the send status before offering another send.",
         submittedText: variables.text,
         isMedia: Boolean(variables.file),
+        humanAgentConfirmed: variables.humanAgentConfirmed,
         submittedFileName: variables.file?.name ?? null,
       });
       if (!isDefinitiveFailure) {
@@ -1077,7 +1082,11 @@ export function InboxPreview() {
     },
   });
 
-  function sendDraft(text: string, file: File | null = selectedFile) {
+  function sendDraft(
+    text: string,
+    file: File | null = selectedFile,
+    humanAgentConfirmed = false,
+  ) {
     if (!user?.id || !conversationId || !activeStorageKey || isDemo) return;
     if (
       sendMessageMutation.isPending ||
@@ -1106,6 +1115,7 @@ export function InboxPreview() {
       statusMessage: null,
       submittedText: text,
       isMedia: Boolean(file),
+      humanAgentConfirmed,
       submittedFileName: file?.name ?? null,
     });
     sendMessageMutation.mutate({
@@ -1115,16 +1125,31 @@ export function InboxPreview() {
       requestId,
       text,
       file,
+      humanAgentConfirmed,
     });
   }
 
-  function retryOrCheckAttempt() {
+  function retryOrCheckAttempt(humanAgentConfirmed: boolean) {
     if (!activeAttempt) return;
     if (activeAttempt.status === "UNKNOWN") {
       void messageAttemptQuery.refetch();
       return;
     }
     if (activeAttempt.status === "FAILED") {
+      if (replyEligibilityQuery.data?.allowed !== true) {
+        setSendSetupError(
+          replyEligibilityQuery.data?.reason?.trim() ||
+            "Reply eligibility could not be checked. Try again before retrying.",
+        );
+        return;
+      }
+      if (
+        replyEligibilityQuery.data?.humanAgentConfirmationRequired === true &&
+        !humanAgentConfirmed
+      ) {
+        setSendSetupError("Confirm this is a manual, non-promotional support reply before retrying.");
+        return;
+      }
       if (
         activeAttempt.isMedia &&
         (!selectedFile || selectedFile.name !== activeAttempt.submittedFileName)
@@ -1132,7 +1157,11 @@ export function InboxPreview() {
         setSendSetupError("Choose the same attachment again to retry this send.");
         return;
       }
-      sendDraft(activeAttempt.submittedText || draft, selectedFile);
+      sendDraft(
+        activeAttempt.submittedText,
+        activeAttempt.isMedia ? selectedFile : null,
+        humanAgentConfirmed,
+      );
     }
   }
 
@@ -1141,13 +1170,19 @@ export function InboxPreview() {
   const conversationTotal = conversationsQuery.data?.pages[0]?.total ?? 0;
   const conversation = conversationQuery.data;
   const eligibility: ConversationReplyEligibilityResponseDto = isDemo
-    ? { allowed: false, reason: "Replies are disabled in sample data.", expiresAt: null }
+    ? {
+        allowed: false,
+        reason: "Replies are disabled in sample data.",
+        expiresAt: null,
+        humanAgentConfirmationRequired: false,
+      }
     : replyEligibilityQuery.data ?? {
         allowed: false,
         reason: replyEligibilityQuery.isError
           ? errorMessage(replyEligibilityQuery.error, "Reply eligibility could not be checked.")
           : "Checking reply eligibility…",
         expiresAt: null,
+        humanAgentConfirmationRequired: false,
       };
   const composerEligibility: ConversationReplyEligibilityResponseDto =
     !eligibility.allowed && !eligibility.reason?.trim()
@@ -1191,6 +1226,7 @@ export function InboxPreview() {
       submittedText: activeAttempt.submittedText,
       draftCleared: activeAttempt.draftCleared,
       isMedia: activeAttempt.isMedia,
+      humanAgentConfirmed: activeAttempt.humanAgentConfirmed === true,
       submittedFileName: activeAttempt.submittedFileName,
     };
     if (
@@ -1888,6 +1924,7 @@ export function InboxPreview() {
                 </p>
               ) : (
                 <ReplyComposer
+                  key={conversation.id}
                   draft={draft}
                   eligibility={composerEligibility}
                   pageId={conversation.page.id}
@@ -1896,10 +1933,12 @@ export function InboxPreview() {
                   onFileChange={updateAttachment}
                   onRetry={
                     activeAttempt?.status === "FAILED" || activeAttempt?.status === "UNKNOWN"
-                      ? retryOrCheckAttempt
+                      ? (humanAgentConfirmed) => retryOrCheckAttempt(humanAgentConfirmed)
                       : undefined
                   }
-                  onSend={sendDraft}
+                  onSend={(text, file, humanAgentConfirmed) =>
+                    sendDraft(text, file, humanAgentConfirmed)
+                  }
                   pageName={conversation.page.name}
                   status={composerStatus}
                   statusMessage={composerStatusMessage}

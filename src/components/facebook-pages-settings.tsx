@@ -207,6 +207,7 @@ export function FacebookPagesSettingsPage() {
   const [category, setCategory] = useState("");
   const [conversationStartDate, setConversationStartDate] = useState("");
   const [timeZone, setTimeZone] = useState(DEFAULT_TIME_ZONE);
+  const [humanAgentEnabled, setHumanAgentEnabled] = useState(false);
   const [accessToken, setAccessToken] = useState("");
   const [backfillConfirmed, setBackfillConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -284,6 +285,7 @@ export function FacebookPagesSettingsPage() {
     setCategory("");
     setConversationStartDate("");
     setTimeZone(DEFAULT_TIME_ZONE);
+    setHumanAgentEnabled(false);
     setAccessToken("");
     setBackfillConfirmed(false);
     clearFeedback();
@@ -296,6 +298,7 @@ export function FacebookPagesSettingsPage() {
     setCategory(page.category ?? "");
     setConversationStartDate(page.conversationStartDate ?? "");
     setTimeZone(page.timeZone || DEFAULT_TIME_ZONE);
+    setHumanAgentEnabled(page.humanAgentEnabled);
     setAccessToken("");
     setBackfillConfirmed(false);
     clearFeedback();
@@ -341,6 +344,7 @@ export function FacebookPagesSettingsPage() {
           category: category.trim(),
           conversationStartDate,
           timeZone: timeZone.trim(),
+          humanAgentEnabled,
           ...(accessToken.trim() ? { accessToken: accessToken.trim() } : {}),
           ...(isBackfillMove ? { confirmBackfill: true } : {}),
         };
@@ -351,6 +355,7 @@ export function FacebookPagesSettingsPage() {
         setCategory(updated.category ?? "");
         setConversationStartDate(updated.conversationStartDate ?? "");
         setTimeZone(updated.timeZone || DEFAULT_TIME_ZONE);
+        setHumanAgentEnabled(updated.humanAgentEnabled);
         setAccessToken("");
         setBackfillConfirmed(false);
         setNotice("Page settings saved. The access token was not returned to the browser.");
@@ -361,6 +366,7 @@ export function FacebookPagesSettingsPage() {
           ...(category.trim() ? { category: category.trim() } : {}),
           conversationStartDate,
           timeZone: timeZone.trim(),
+          humanAgentEnabled,
           accessToken: accessToken.trim(),
         });
         setSelectedId(created.id);
@@ -369,6 +375,7 @@ export function FacebookPagesSettingsPage() {
         setCategory(created.category ?? "");
         setConversationStartDate(created.conversationStartDate ?? "");
         setTimeZone(created.timeZone || DEFAULT_TIME_ZONE);
+        setHumanAgentEnabled(created.humanAgentEnabled);
         setAccessToken("");
         setNotice("Facebook Page added. Its access token was not returned to the browser.");
       }
@@ -615,6 +622,7 @@ export function FacebookPagesSettingsPage() {
                 <div><dt>Last connection check</dt><dd>{formatDateTime(selectedPage.lastConnectionCheckAt)}</dd></div>
                 <div><dt>Last successful sync</dt><dd>{formatDateTime(selectedPage.lastSyncAt)}</dd></div>
                 <div><dt>Effective cutoff</dt><dd>{formatDateTime(selectedPage.cutoffAt)}</dd></div>
+                <div><dt>Human Agent window</dt><dd>{selectedPage.humanAgentEnabled ? "Enabled" : "Disabled"}</dd></div>
               </dl>
               <div className="page-health-actions">
                 <Button
@@ -926,6 +934,20 @@ export function FacebookPagesSettingsPage() {
                 </span>
               </label>
             )}
+            <label className="human-agent-setting" htmlFor="human-agent-enabled">
+              <input
+                checked={humanAgentEnabled}
+                id="human-agent-enabled"
+                onChange={(event) => setHumanAgentEnabled(event.target.checked)}
+                type="checkbox"
+              />
+              <span>
+                <strong>Enable the Human Agent reply window for this Page</strong>
+                <small>
+                  Only enable this after Meta grants the Convox app Human Agent permission. It allows manual, non-promotional support replies tagged HUMAN_AGENT from 24 hours through 7 days after the customer’s latest message.
+                </small>
+              </span>
+            </label>
             <label className="form-field" htmlFor="page-access-token">
               <span>Page access token</span>
               <input

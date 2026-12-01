@@ -9,6 +9,7 @@ export type ReplyStatus = "idle" | "pending" | "sent" | "failed" | "unknown";
 export type ReplyEligibility = {
   allowed: boolean;
   reason: string | null;
+  humanAgentConfirmationRequired: boolean;
 };
 
 export type ReplyComposerProps = {
@@ -19,10 +20,14 @@ export type ReplyComposerProps = {
   selectedFile: File | null;
   onDraftChange: (draft: string) => void;
   onFileChange: (file: File | null) => void;
-  onSend: (draft: string, file: File | null) => void | Promise<void>;
+  onSend: (
+    draft: string,
+    file: File | null,
+    humanAgentConfirmed: boolean,
+  ) => void | Promise<void>;
   status: ReplyStatus;
   statusMessage?: string | null;
-  onRetry?: () => void | Promise<void>;
+  onRetry?: (humanAgentConfirmed: boolean) => void | Promise<void>;
 };
 
 const DEFAULT_STATUS_MESSAGES: Partial<Record<ReplyStatus, string>> = {
@@ -51,14 +56,19 @@ export function ReplyComposer({
   const eligibilityId = useId();
   const separateMessageId = useId();
   const statusId = useId();
+  const humanAgentConfirmationId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [humanAgentConfirmed, setHumanAgentConfirmed] = useState(false);
+  const humanAgentConfirmationRequired =
+    eligibility.humanAgentConfirmationRequired === true;
   const eligibilityMessage = eligibility.reason?.trim();
   const visibleStatusMessage =
     statusMessage?.trim() || DEFAULT_STATUS_MESSAGES[status] || "";
   const cannotCombineTextAndFile = Boolean(selectedFile && draft.trim());
   const canSend =
     eligibility.allowed &&
+    (!humanAgentConfirmationRequired || humanAgentConfirmed) &&
     (draft.trim().length > 0 || Boolean(selectedFile)) &&
     !cannotCombineTextAndFile &&
     status !== "pending" &&
@@ -74,7 +84,11 @@ export function ReplyComposer({
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSend) return;
-    void onSend(draft, selectedFile);
+    void onSend(
+      draft,
+      selectedFile,
+      humanAgentConfirmationRequired && humanAgentConfirmed,
+    );
   }
 
   function handleFileChange(file: File | null) {
@@ -84,8 +98,14 @@ export function ReplyComposer({
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
+    if (file !== selectedFile) setHumanAgentConfirmed(false);
     setFileError(null);
     onFileChange(file);
+  }
+
+  function handleDraftChange(value: string) {
+    if (value !== draft) setHumanAgentConfirmed(false);
+    onDraftChange(value);
   }
 
   const retryLabel = status === "unknown" ? "Check status" : "Retry";
@@ -100,7 +120,7 @@ export function ReplyComposer({
         <p className="reply-composer__page-label">Replying as {pageName}</p>
         <QuickRepliesPicker
           onSelect={(content) =>
-            onDraftChange(draft.trim() ? `${draft.trimEnd()}\n${content}` : content)
+            handleDraftChange(draft.trim() ? `${draft.trimEnd()}\n${content}` : content)
           }
           pageId={pageId}
         />
@@ -114,7 +134,7 @@ export function ReplyComposer({
         autoComplete="off"
         className="reply-composer__input"
         id={textareaId}
-        onChange={(event) => onDraftChange(event.target.value)}
+        onChange={(event) => handleDraftChange(event.target.value)}
         placeholder="Write a reply…"
         value={draft}
       />
@@ -170,6 +190,26 @@ export function ReplyComposer({
         </p>
       )}
 
+      {humanAgentConfirmationRequired && (
+        <label
+          className="reply-composer__human-agent-confirmation"
+          htmlFor={humanAgentConfirmationId}
+        >
+          <input
+            checked={humanAgentConfirmed}
+            id={humanAgentConfirmationId}
+            onChange={(event) => setHumanAgentConfirmed(event.target.checked)}
+            type="checkbox"
+          />
+          <span>
+            <strong>Confirm Human Agent reply</strong>
+            <small>
+              I confirm this is a manual, non-promotional support reply. Meta’s Human Agent tag is required for this message.
+            </small>
+          </span>
+        </label>
+      )}
+
       {cannotCombineTextAndFile && (
         <p className="reply-composer__eligibility" id={separateMessageId}>
           Send text and an attachment as separate replies.
@@ -185,7 +225,16 @@ export function ReplyComposer({
         {onRetry && (status === "failed" || status === "unknown") && (
           <Button
             className="reply-composer__retry"
-            onClick={() => void onRetry()}
+            onClick={() =>
+              void onRetry(
+                humanAgentConfirmationRequired && humanAgentConfirmed,
+              )
+            }
+            disabled={
+              status === "failed" &&
+              (!eligibility.allowed ||
+                (humanAgentConfirmationRequired && !humanAgentConfirmed))
+            }
             type="button"
             variant="outline"
           >

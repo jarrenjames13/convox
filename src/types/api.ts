@@ -228,6 +228,7 @@ export interface PageConfigurationResponseDto extends FacebookPageSummaryRespons
   lastConnectionCheckAt: ISODateTime | null;
   lastSyncAt: ISODateTime | null;
   backfillPending: boolean;
+  humanAgentEnabled: boolean;
 }
 
 export type PageConfigurationListResponseDto = PageConfigurationResponseDto[];
@@ -245,6 +246,7 @@ export interface CreatePageConfigurationDto {
   conversationStartDate: string;
   timeZone: string;
   accessToken: string;
+  humanAgentEnabled?: boolean;
 }
 
 export interface UpdatePageConfigurationDto {
@@ -254,6 +256,7 @@ export interface UpdatePageConfigurationDto {
   timeZone?: string;
   accessToken?: string;
   confirmBackfill?: boolean;
+  humanAgentEnabled?: boolean;
 }
 
 export interface SetPageActiveDto {
@@ -507,6 +510,7 @@ export interface ConversationDetailResponseDto extends ConversationCoreResponseD
 export interface SendMessageDto {
   text: string;
   requestId: string;
+  humanAgentConfirmed?: boolean;
 }
 
 export type MessageAttemptStatus =
@@ -519,6 +523,7 @@ export interface ConversationReplyEligibilityResponseDto {
   allowed: boolean;
   reason: string | null;
   expiresAt: ISODateTime | null;
+  humanAgentConfirmationRequired: boolean;
 }
 
 export interface ConversationMessageAttemptDto {
@@ -542,6 +547,7 @@ export interface ConversationReadMarkerResponseDto {
 export interface CreateMessageAttemptDto {
   text: string;
   requestId: string;
+  humanAgentConfirmed?: boolean;
 }
 
 export interface AgentInboxPageDto {

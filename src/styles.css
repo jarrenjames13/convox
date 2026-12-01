@@ -273,6 +273,11 @@ a { color: inherit; }
 .backfill-confirmation span { display: grid; gap: 0.18rem; }
 .backfill-confirmation strong { color: var(--warning); font-size: 0.76rem; }
 .backfill-confirmation small { color: var(--text-muted); font-size: 0.7rem; line-height: 1.4; }
+.human-agent-setting { display: flex; align-items: flex-start; gap: 0.65rem; border: 1px solid var(--border); border-radius: 0.7rem; background: var(--surface-raised); padding: 0.75rem; cursor: pointer; }
+.human-agent-setting input { width: 1.1rem; height: 1.1rem; flex: 0 0 auto; margin-top: 0.08rem; accent-color: var(--identity); }
+.human-agent-setting span { display: grid; gap: 0.18rem; }
+.human-agent-setting strong { color: var(--text); font-size: 0.76rem; }
+.human-agent-setting small { color: var(--text-muted); font-size: 0.7rem; line-height: 1.4; }
 .page-query-error, .membership-message { display: grid; justify-items: start; gap: 0.65rem; }
 .membership-heading > div { min-width: 0; }
 .membership-heading p:last-child { margin: 0.38rem 0 0; color: var(--text-muted); font-size: 0.77rem; }

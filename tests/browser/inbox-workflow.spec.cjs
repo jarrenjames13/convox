@@ -95,6 +95,7 @@ function message({ id, conversationId, content, direction, senderType, senderId,
 
 function createServer({
   expiredReplyWindow = false,
+  humanAgentConfirmationRequired = false,
   sendStatuses = ['SENT'],
   attemptLookupDelayMs = 0,
   sendResponseDelayMs = 0,
@@ -146,11 +147,13 @@ function createServer({
             allowed: false,
             reason: 'The Messenger reply window has expired.',
             expiresAt: '2026-11-27T02:00:00.000Z',
+            humanAgentConfirmationRequired: false,
           }
         : {
             allowed: true,
             reason: null,
             expiresAt: '2026-11-29T02:00:00.000Z',
+            humanAgentConfirmationRequired,
           },
       messages: [
         message({
@@ -202,7 +205,12 @@ function createServer({
       replyDeadlineState: null,
       isReplyOverdue: false,
       assignments: [],
-      eligibility: { allowed: false, reason: 'The customer has not replied yet.', expiresAt: null },
+      eligibility: {
+        allowed: false,
+        reason: 'The customer has not replied yet.',
+        expiresAt: null,
+        humanAgentConfirmationRequired: false,
+      },
       messages: [
         message({
           id: '00000000-0000-4000-8000-000000000033',
@@ -627,6 +635,9 @@ test('agent filters assigned work, pages history, replies once, and resolves the
   const history = page.getByRole('region', { name: 'Conversation message history' });
   await expect(history.getByText('Latest customer question', { exact: true })).toBeVisible();
   await waitForReplyEligibility(page, server);
+  await expect(
+    page.getByRole('checkbox', { name: /manual, non-promotional support reply/i }),
+  ).toHaveCount(0);
   await page.getByRole('button', { name: 'Load older messages' }).click();
   await expect(history.getByText('Earlier customer question', { exact: true })).toBeVisible();
 
@@ -685,6 +696,52 @@ test('server reply eligibility shows a reason and disables sending after the rep
   await waitForReplyEligibility(page, server, false);
   await expect(page.getByText('The Messenger reply window has expired.')).toBeVisible();
   expect(server.sends).toHaveLength(0);
+});
+
+test('requires and sends fresh Human Agent confirmation for a failed reply retry', async ({ page, context }) => {
+  const server = createServer({
+    humanAgentConfirmationRequired: true,
+    sendStatuses: ['FAILED', 'SENT'],
+  });
+  await installSyntheticApi(context, server);
+  await signIn(page);
+  await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
+
+  await waitForReplyEligibility(page, server);
+  const confirmation = page.getByRole('checkbox', {
+    name: /manual, non-promotional support reply/i,
+  });
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation).toBeChecked({ checked: false });
+
+  const reply = 'A manual support reply outside the standard window.';
+  await page.getByLabel('Reply message').fill(reply);
+  await expect(page.getByRole('button', { name: 'Send reply' })).toBeDisabled();
+  await confirmation.check();
+  await expect(page.getByRole('button', { name: 'Send reply' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Send reply' }).click();
+
+  await waitForSendStatus(server, 0, 'FAILED');
+  await expect(confirmation).toBeChecked();
+  const lookupsBeforeReload = server.replyEligibilityLookups.filter(
+    (conversationId) => conversationId === CONVERSATION_ONE_ID,
+  ).length;
+  await page.reload();
+
+  await expect(page.getByRole('heading', { name: 'Synthetic Customer' })).toBeVisible();
+  await waitForReplyEligibility(page, server, true, lookupsBeforeReload);
+  const reloadedConfirmation = page.getByRole('checkbox', {
+    name: /manual, non-promotional support reply/i,
+  });
+  await expect(reloadedConfirmation).toBeChecked({ checked: false });
+  await expect(page.getByRole('button', { name: 'Retry' })).toBeDisabled();
+  await reloadedConfirmation.check();
+  await expect(page.getByRole('button', { name: 'Retry' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Retry' }).click();
+
+  await waitForSendStatus(server, 1, 'SENT');
+  expect(server.sends.map((send) => send.humanAgentConfirmed)).toEqual([true, true]);
+  expect(server.sends.map((send) => send.text)).toEqual([reply, reply]);
 });
 
 test('keeps an unsent reply draft after reloading the assigned conversation', async ({ page, context }) => {
