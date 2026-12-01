@@ -22,6 +22,7 @@ export type MessageSenderType = 'CUSTOMER' | 'AGENT' | 'PAGE';
 export type AssignmentType = 'ROUND_ROBIN' | 'MANUAL' | 'TRANSFER' | 'AUTO_REASSIGN' | 'REOPEN';
 
 export type ApiErrorCode =
+  | 'AGENT_INBOX_PAGE_NOT_ASSIGNED'
   | 'AGENT_NOT_ASSIGNED_TO_PAGE'
   | 'AGENT_NOT_FOUND'
   | 'CONVERSATION_ALREADY_RESOLVED'
@@ -38,6 +39,9 @@ export type ApiErrorCode =
   | 'INVALID_CONVERSATION_STATUS_TRANSITION'
   | 'INVALID_MESSAGE_CURSOR'
   | 'INVALID_META_WEBHOOK_PAYLOAD'
+  | 'MESSAGE_REQUEST_ID_REUSED'
+  | 'MESSAGE_SEND_ATTEMPT_NOT_FOUND'
+  | 'MESSAGING_WINDOW_EXPIRED'
   | 'NOT_FOUND'
   | 'RATE_LIMITED'
   | 'REFRESH_TOKEN_REUSED'
@@ -417,6 +421,12 @@ export interface ConversationCoreResponseDto {
   closedAt: ISODateTime | null;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
+  isUnread?: boolean;
+  needsReply?: boolean;
+  lastInboundAt?: ISODateTime | null;
+  replyDeadlineAt?: ISODateTime | null;
+  replyDeadlineState?: string | null;
+  isReplyOverdue?: boolean;
   contact: ConversationContactResponseDto;
   page: ConversationPageResponseDto;
   assignedAgent: ConversationAgentResponseDto | null;
@@ -437,6 +447,10 @@ export interface ListConversationsQueryDto {
   status?: ConversationStatus;
   assignedAgentId?: UUID;
   pageId?: UUID;
+  pageIds?: UUID[];
+  unreadOnly?: boolean;
+  needsReplyOnly?: boolean;
+  overdueOnly?: boolean;
   search?: string;
   page?: number;
   limit?: number;
@@ -492,10 +506,57 @@ export interface ConversationDetailResponseDto extends ConversationCoreResponseD
 
 export interface SendMessageDto {
   text: string;
+  requestId: string;
 }
 
-export interface SendConversationMessageResponseDto {
-  message: ConversationMessageResponseDto;
+export type MessageAttemptStatus =
+  | "PENDING"
+  | "SENT"
+  | "FAILED"
+  | "UNKNOWN";
+
+export interface ConversationReplyEligibilityResponseDto {
+  allowed: boolean;
+  reason: string | null;
+  expiresAt: ISODateTime | null;
+}
+
+export interface ConversationMessageAttemptDto {
+  id: UUID;
+  requestId: string;
+  status: MessageAttemptStatus;
+  errorCode: string | null;
+  message?: unknown;
+}
+
+export interface ConversationMessageAttemptResponseDto {
+  attempt: ConversationMessageAttemptDto;
+}
+
+export interface ConversationReadMarkerResponseDto {
+  conversationId: UUID;
+  lastReadMessageId: UUID | null;
+  lastReadMessageAt: ISODateTime | null;
+}
+
+export interface CreateMessageAttemptDto {
+  text: string;
+  requestId: string;
+}
+
+export interface AgentInboxPageDto {
+  id: UUID;
+  name: string;
+  unreadCount: number;
+}
+
+export interface AgentInboxPagesResponseDto {
+  items: AgentInboxPageDto[];
+  selectedPageIds: UUID[];
+}
+
+export interface UpdateAgentInboxPagesDto {
+  selectedPageIds: UUID[];
 }
 
 export interface AssignConversationDto {

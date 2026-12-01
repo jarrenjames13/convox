@@ -1,0 +1,121 @@
+.reply-composer {
+  display: grid;
+  gap: 0.65rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface-raised);
+  padding: 0.85rem 1rem 1rem;
+}
+
+.reply-composer__heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.reply-composer__page-label {
+  overflow: hidden;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reply-composer__input {
+  display: block;
+  width: 100%;
+  min-height: 5.25rem;
+  max-height: 14rem;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0.75rem 0.85rem;
+  font: inherit;
+  line-height: 1.5;
+}
+
+.reply-composer__input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+.reply-composer__input:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--focus) 72%, transparent);
+  outline-offset: 2px;
+}
+
+.reply-composer__status,
+.reply-composer__eligibility {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.reply-composer__status--pending {
+  color: var(--text-muted);
+}
+
+.reply-composer__status--pending svg {
+  flex: 0 0 auto;
+  animation: reply-composer-spin 900ms linear infinite;
+  margin-top: 0.1rem;
+}
+
+.reply-composer__status--sent {
+  color: var(--success);
+}
+
+.reply-composer__status--failed,
+.reply-composer__status--unknown {
+  color: var(--danger);
+}
+
+.reply-composer__eligibility {
+  border-left: 3px solid var(--warning);
+  color: var(--text-muted);
+  padding-left: 0.6rem;
+}
+
+.reply-composer__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+}
+
+.reply-composer__send,
+.reply-composer__retry {
+  min-height: 2.35rem;
+  font-size: 0.8rem;
+}
+
+.reply-composer__send svg,
+.reply-composer__retry svg {
+  flex: 0 0 auto;
+}
+
+@keyframes reply-composer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reply-composer__status--pending svg {
+    animation: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .reply-composer {
+    padding: 0.75rem;
+  }
+}

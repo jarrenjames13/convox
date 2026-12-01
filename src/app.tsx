@@ -96,14 +96,24 @@ const PAGE_CONTENT: Record<
 };
 
 function SessionGate() {
-  const { user, needsOnboarding } = useDemoSession();
+  const { user, needsOnboarding, isRestoringSession } = useDemoSession();
+  if (isRestoringSession) return <SessionRestoringScreen />;
   if (!user) return <Navigate to="/login" replace />;
   if (needsOnboarding) return <Navigate to="/onboarding" replace />;
   return <Outlet />;
 }
 
+function SessionRestoringScreen() {
+  return (
+    <main className="session-restoring-screen" role="status">
+      Restoring your session…
+    </main>
+  );
+}
+
 function LoginRoute() {
-  const { user, isDemo, needsOnboarding } = useDemoSession();
+  const { user, isDemo, needsOnboarding, isRestoringSession } = useDemoSession();
+  if (isRestoringSession) return <SessionRestoringScreen />;
   if (user && !isDemo) {
     return <Navigate to={needsOnboarding ? "/onboarding" : "/inbox"} replace />;
   }
@@ -111,7 +121,8 @@ function LoginRoute() {
 }
 
 function OnboardingRoute() {
-  const { user, isDemo, needsOnboarding } = useDemoSession();
+  const { user, isDemo, needsOnboarding, isRestoringSession } = useDemoSession();
+  if (isRestoringSession) return <SessionRestoringScreen />;
   if (!user) return <Navigate to="/login" replace />;
   if (isDemo || !needsOnboarding) return <Navigate to="/inbox" replace />;
   return <PublicScreen kind="onboarding" />;

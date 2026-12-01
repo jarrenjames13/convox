@@ -11,6 +11,7 @@ export type DemoUser = SessionUser;
 export type DemoSessionContextValue = {
   user: SessionUser | null;
   isDemo: boolean;
+  isRestoringSession: boolean;
   authSession: AuthTokenResponseDto | null;
   needsOnboarding: boolean;
   demoRoleControls: boolean;

@@ -1,6 +1,12 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { ArrowLeft, Inbox, Search } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -10,10 +16,17 @@ import {
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ApiError,
+  getConversationMessageAttempt,
+  getConversationReplyEligibility,
   getConversation,
   getFacebookPages,
+  getAccessToken,
+  getMyInboxPages,
   listConversationMessages,
   listConversations,
+  markConversationRead,
+  sendConversationMessage,
+  updateMyInboxPages,
 } from "../lib/api";
 import { useSession } from "../lib/session-context";
 import {
@@ -24,10 +37,15 @@ import type {
   ConversationDetailResponseDto,
   ConversationMessageListResponseDto,
   ConversationMessageResponseDto,
+  ConversationReplyEligibilityResponseDto,
   ConversationStatus,
   ConversationSummaryResponseDto,
+  AgentInboxPagesResponseDto,
   FacebookPageListResponseDto,
+  MessageAttemptStatus,
 } from "../types/api";
+import { AgentPagePicker } from "./agent-page-picker";
+import { ReplyComposer, type ReplyStatus } from "./reply-composer";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
@@ -53,7 +71,155 @@ const STATUS_CLASSES: Record<ConversationStatus, string> = {
   CLOSED: "status-pill status-pill--muted",
 };
 
-function formatTime(value: string | null) {
+type StoredMessageAttempt = {
+  id?: string;
+  requestId: string;
+  status: MessageAttemptStatus;
+  errorCode: string | null;
+  statusMessage: string | null;
+  submittedText: string;
+  draftCleared?: boolean;
+};
+
+type SendMessageVariables = {
+  userId: string;
+  conversationId: string;
+  storageKey: string;
+  requestId: string;
+  text: string;
+};
+
+type KeyedValue<T> = { key: string | null; value: T };
+
+type StoredInboxState = {
+  draft: string;
+  attempt: StoredMessageAttempt | null;
+};
+
+function inboxStateStorageKey(userId: string, conversationId: string) {
+  return `convox.inbox.state:${encodeURIComponent(userId)}:${encodeURIComponent(conversationId)}`;
+}
+
+function readInboxState(key: string): StoredInboxState {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return { draft: "", attempt: null };
+    const value = JSON.parse(raw) as Partial<StoredInboxState>;
+    return {
+      draft: typeof value.draft === "string" ? value.draft : "",
+      attempt: normalizeStoredAttempt(value.attempt),
+    };
+  } catch {
+    return { draft: "", attempt: null };
+  }
+}
+
+function writeInboxState(key: string, value: StoredInboxState) {
+  try {
+    if (value.draft || value.attempt) {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Keep the controlled inbox state usable when browser storage is unavailable.
+  }
+}
+
+function normalizeStoredAttempt(
+  value: unknown,
+): StoredMessageAttempt | null {
+  if (typeof value !== "object" || value === null) return null;
+  const attempt = value as Partial<StoredMessageAttempt>;
+  const statuses: MessageAttemptStatus[] = [
+    "PENDING",
+    "SENT",
+    "FAILED",
+    "UNKNOWN",
+  ];
+  if (
+    typeof attempt.requestId !== "string" ||
+    !statuses.includes(attempt.status as MessageAttemptStatus)
+  ) {
+    return null;
+  }
+  return {
+    ...(typeof attempt.id === "string" ? { id: attempt.id } : {}),
+    requestId: attempt.requestId,
+    status: attempt.status as MessageAttemptStatus,
+    errorCode: typeof attempt.errorCode === "string" ? attempt.errorCode : null,
+    statusMessage:
+      typeof attempt.statusMessage === "string" ? attempt.statusMessage : null,
+    submittedText:
+      typeof attempt.submittedText === "string" ? attempt.submittedText : "",
+    draftCleared: attempt.draftCleared === true,
+  };
+}
+
+function readDraft(key: string) {
+  return readInboxState(key).draft;
+}
+
+function writeDraft(key: string, draft: string) {
+  const state = readInboxState(key);
+  writeInboxState(key, { ...state, draft });
+}
+
+function readStoredAttempt(key: string) {
+  return normalizeStoredAttempt(readInboxState(key).attempt);
+}
+
+function createRequestId() {
+  if (typeof crypto === "undefined") {
+    throw new Error("Secure random IDs are unavailable in this browser.");
+  }
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  if (typeof crypto.getRandomValues !== "function") {
+    throw new Error("Secure random IDs are unavailable in this browser.");
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
+  return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
+}
+
+function toReplyStatus(status: MessageAttemptStatus | undefined): ReplyStatus {
+  switch (status) {
+    case "PENDING":
+      return "pending";
+    case "SENT":
+      return "sent";
+    case "FAILED":
+      return "failed";
+    case "UNKNOWN":
+      return "unknown";
+    default:
+      return "idle";
+  }
+}
+
+function demoAgentInboxPagePreferences(
+  selectedPageIds: string[],
+): AgentInboxPagesResponseDto {
+  return {
+    items: pageListFixture.map((page) => ({
+      id: page.id,
+      name: page.name,
+      unreadCount: 0,
+    })),
+    selectedPageIds,
+  };
+}
+
+function needsReply(conversation: { needsReply?: boolean; status: ConversationStatus }) {
+  return (
+    conversation.needsReply ??
+    (conversation.status === "ASSIGNED" || conversation.status === "IN_PROGRESS")
+  );
+}
+
+function formatTime(value: string | null | undefined) {
   if (!value) return "No activity";
   const date = new Date(value);
   return Number.isNaN(date.getTime())
@@ -128,24 +294,45 @@ function errorStatus(error: unknown) {
   return error instanceof ApiError ? error.status : undefined;
 }
 
+function errorMessage(error: unknown, fallback: string) {
+  return error instanceof Error && error.message.trim() ? error.message : fallback;
+}
+
+function attemptMessage(message: unknown) {
+  return typeof message === "string" && message.trim() ? message : null;
+}
+
 function demoConversationPage(
   search: string,
   status: ConversationStatus | "",
   pageId: string,
+  pageIds: string[],
+  unreadOnly: boolean,
+  needsReplyOnly: boolean,
+  overdueOnly: boolean,
   page: number,
 ) {
   const normalizedSearch = search.trim().toLocaleLowerCase();
-  const items = conversationListFixture.items.filter((conversation) => {
-    if (status && conversation.status !== status) return false;
-    if (pageId && conversation.pageId !== pageId) return false;
-    if (
-      normalizedSearch &&
-      !conversation.contact.displayName?.toLocaleLowerCase().includes(normalizedSearch)
-    ) {
-      return false;
-    }
-    return true;
-  });
+  const items = conversationListFixture.items
+    .map((conversation, index) => ({
+      ...conversation,
+      isUnread: conversation.isUnread ?? index === 0,
+    }))
+    .filter((conversation) => {
+      if (status && conversation.status !== status) return false;
+      if (pageId && conversation.pageId !== pageId) return false;
+      if (pageIds.length > 0 && !pageIds.includes(conversation.pageId)) return false;
+      if (unreadOnly && !conversation.isUnread) return false;
+      if (needsReplyOnly && !needsReply(conversation)) return false;
+      if (overdueOnly && !conversation.isReplyOverdue) return false;
+      if (
+        normalizedSearch &&
+        !conversation.contact.displayName?.toLocaleLowerCase().includes(normalizedSearch)
+      ) {
+        return false;
+      }
+      return true;
+    });
   const start = (page - 1) * PAGE_SIZE;
   return {
     items: items.slice(start, start + PAGE_SIZE),
@@ -218,10 +405,31 @@ export function InboxPreview() {
   const { conversationId } = useParams<{ conversationId?: string }>();
   const navigate = useNavigate();
   const { user, isDemo, signOut } = useSession();
+  const queryClient = useQueryClient();
+  const canFilterOverdue = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<ConversationStatus | "">("");
   const [pageId, setPageId] = useState("");
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [needsReplyOnly, setNeedsReplyOnly] = useState(false);
+  const [overdueOnly, setOverdueOnly] = useState(false);
+  const [demoSelectedPageIds, setDemoSelectedPageIds] = useState<string[]>([]);
+  const [sendSetupError, setSendSetupError] = useState<string | null>(null);
+  const [draftState, setDraftState] = useState<KeyedValue<string>>({
+    key: null,
+    value: "",
+  });
+  const [attemptState, setAttemptState] =
+    useState<KeyedValue<StoredMessageAttempt | null>>({
+      key: null,
+      value: null,
+    });
+  const [realtimeState, setRealtimeState] = useState<KeyedValue<boolean>>({
+    key: null,
+    value: false,
+  });
+  const [revokedThreadKey, setRevokedThreadKey] = useState<string | null>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
   const threadPaneRef = useRef<HTMLDivElement>(null);
   const listHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -231,6 +439,73 @@ export function InboxPreview() {
   const previousScrollHeightRef = useRef<number | null>(null);
   const pendingScrollConversationIdRef = useRef<string | null>(null);
   const lastThreadIdRef = useRef<string | null>(null);
+  const readMarkerKeyRef = useRef<string | null>(null);
+  const activeStorageKey =
+    user?.id && conversationId
+      ? inboxStateStorageKey(user.id, conversationId)
+      : null;
+  const activeThreadKey =
+    user?.id && conversationId ? `${user.id}:${conversationId}` : null;
+  const isRealtimeConnected = Boolean(
+    activeThreadKey &&
+      realtimeState.key === activeThreadKey &&
+      realtimeState.value,
+  );
+  const isThreadAccessRevoked = Boolean(
+    activeThreadKey && revokedThreadKey === activeThreadKey,
+  );
+  const draft = activeStorageKey
+    ? draftState.key === activeStorageKey
+      ? draftState.value
+      : readDraft(activeStorageKey)
+    : "";
+  const activeAttempt = activeStorageKey
+    ? attemptState.key === activeStorageKey
+      ? attemptState.value
+      : readStoredAttempt(activeStorageKey)
+    : null;
+
+  const persistAttempt = useCallback(
+    (key: string, value: StoredMessageAttempt) => {
+      const currentState = readInboxState(key);
+      let nextAttempt = value;
+      let nextDraft = currentState.draft;
+      if (value.status === "SENT" && !value.draftCleared) {
+        if (nextDraft === value.submittedText) nextDraft = "";
+        nextAttempt = { ...value, draftCleared: true };
+      }
+      writeInboxState(key, { draft: nextDraft, attempt: nextAttempt });
+      setAttemptState({ key, value: nextAttempt });
+      setDraftState((current) =>
+        current.key === key ? { key, value: nextDraft } : current,
+      );
+    },
+    [],
+  );
+  const updateDraft = useCallback(
+    (value: string) => {
+      if (!activeStorageKey) return;
+      setDraftState({ key: activeStorageKey, value });
+      writeDraft(activeStorageKey, value);
+    },
+    [activeStorageKey],
+  );
+  useEffect(() => {
+    if (!activeStorageKey) {
+      if (draftState.key !== null) setDraftState({ key: null, value: "" });
+      if (attemptState.key !== null) setAttemptState({ key: null, value: null });
+      return;
+    }
+    if (draftState.key !== activeStorageKey) {
+      setDraftState({ key: activeStorageKey, value: readDraft(activeStorageKey) });
+    }
+    if (attemptState.key !== activeStorageKey) {
+      setAttemptState({
+        key: activeStorageKey,
+        value: readStoredAttempt(activeStorageKey),
+      });
+    }
+  }, [activeStorageKey, attemptState.key, draftState.key]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => setSearch(searchInput.trim()), 250);
@@ -241,31 +516,129 @@ export function InboxPreview() {
     if (user?.role === "AGENT" && status === "UNASSIGNED") setStatus("");
   }, [status, user?.role]);
 
+  useEffect(() => {
+    if (!canFilterOverdue && overdueOnly) setOverdueOnly(false);
+  }, [canFilterOverdue, overdueOnly]);
+
   const pagesQuery = useQuery({
     queryKey: ["facebook-pages", user?.id, isDemo],
     queryFn: (): Promise<FacebookPageListResponseDto> =>
       isDemo ? Promise.resolve(pageListFixture) : getFacebookPages(),
-    enabled: Boolean(user),
+    enabled: Boolean(user && (isDemo || user.role !== "AGENT")),
   });
 
+  const agentInboxPagesQuery = useQuery({
+    queryKey: ["agent-inbox-pages", user?.id],
+    queryFn: getMyInboxPages,
+    enabled: Boolean(user && user.role === "AGENT" && !isDemo),
+    refetchInterval: isRealtimeConnected ? false : 30_000,
+    refetchIntervalInBackground: false,
+  });
+
+  const demoAgentPages = useMemo(
+    () => demoAgentInboxPagePreferences(demoSelectedPageIds),
+    [demoSelectedPageIds],
+  );
+  const agentInboxPages = isDemo
+    ? demoAgentPages
+    : agentInboxPagesQuery.data;
+  const selectedPageIds =
+    user?.role === "AGENT" ? agentInboxPages?.selectedPageIds ?? [] : [];
+  const canLoadAgentInbox =
+    user?.role !== "AGENT" ||
+    isDemo ||
+    agentInboxPagesQuery.isSuccess ||
+    agentInboxPagesQuery.isError;
+
+  const pageSelectionMutation = useMutation({
+    mutationFn: updateMyInboxPages,
+    onSuccess: (result) => {
+      if (user?.id) {
+        queryClient.setQueryData(["agent-inbox-pages", user.id], result);
+        void queryClient.invalidateQueries({
+          queryKey: ["conversations", user.id],
+        });
+      }
+    },
+  });
+
+  const {
+    mutate: markRead,
+    isPending: isMarkReadPending,
+    isError: isMarkReadError,
+  } = useMutation({
+    mutationFn: ({ conversationId: targetId }: { conversationId: string; markerKey: string }) =>
+      markConversationRead(targetId),
+    onSuccess: (_result, variables) => {
+      if (user?.id) {
+        void queryClient.invalidateQueries({
+          queryKey: ["conversations", user.id],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["agent-inbox-pages", user.id],
+        });
+      }
+      readMarkerKeyRef.current = variables.markerKey;
+    },
+  });
+
+  function savePageSelection(nextPageIds: string[]) {
+    if (isDemo) {
+      setDemoSelectedPageIds(nextPageIds);
+      return;
+    }
+    pageSelectionMutation.mutate({ selectedPageIds: nextPageIds });
+  }
+
   const conversationsQuery = useInfiniteQuery({
-    queryKey: ["conversations", user?.id, isDemo, search, status, pageId],
+    queryKey: [
+      "conversations",
+      user?.id,
+      isDemo,
+      search,
+      status,
+      pageId,
+      selectedPageIds,
+      unreadOnly,
+      needsReplyOnly,
+      canFilterOverdue && overdueOnly,
+    ],
     queryFn: ({ pageParam }) =>
       isDemo
-        ? Promise.resolve(demoConversationPage(search, status, pageId, pageParam))
+        ? Promise.resolve(
+            demoConversationPage(
+              search,
+              status,
+              pageId,
+              selectedPageIds,
+              unreadOnly,
+              needsReplyOnly,
+              canFilterOverdue && overdueOnly,
+              pageParam,
+            ),
+          )
         : listConversations({
             ...(search ? { search } : {}),
             ...(status ? { status } : {}),
-            ...(pageId ? { pageId } : {}),
+            ...(user?.role === "AGENT" && selectedPageIds.length
+              ? { pageIds: selectedPageIds }
+              : {}),
+            ...(user?.role !== "AGENT" && pageId ? { pageId } : {}),
+            ...(unreadOnly ? { unreadOnly: true } : {}),
+            ...(needsReplyOnly ? { needsReplyOnly: true } : {}),
+            ...(canFilterOverdue && overdueOnly ? { overdueOnly: true } : {}),
             page: pageParam,
             limit: PAGE_SIZE,
           }),
-    enabled: Boolean(user),
+    enabled: Boolean(user && canLoadAgentInbox),
     initialPageParam: 1,
     getNextPageParam: (lastPage) =>
       lastPage.page * lastPage.limit < lastPage.total
         ? lastPage.page + 1
         : undefined,
+    refetchInterval:
+      user && !isDemo && !isRealtimeConnected ? 15_000 : false,
+    refetchIntervalInBackground: false,
   });
 
   const conversationQuery = useQuery({
@@ -275,6 +648,11 @@ export function InboxPreview() {
         ? Promise.resolve(demoConversationDetail(conversationId!))
         : getConversation(conversationId!),
     enabled: Boolean(user && conversationId),
+    refetchInterval:
+      user && !isDemo && conversationId && !isRealtimeConnected && !isThreadAccessRevoked
+        ? 5_000
+        : false,
+    refetchIntervalInBackground: false,
   });
 
   const messagesQuery = useInfiniteQuery({
@@ -289,12 +667,321 @@ export function InboxPreview() {
     enabled: Boolean(user && conversationId && conversationQuery.data),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    refetchInterval:
+      user && !isDemo && conversationId && !isRealtimeConnected && !isThreadAccessRevoked
+        ? 7_500
+        : false,
+    refetchIntervalInBackground: false,
   });
+
+  const replyEligibilityQuery = useQuery({
+    queryKey: ["reply-eligibility", user?.id, isDemo, conversationId],
+    queryFn: () => getConversationReplyEligibility(conversationId!),
+    enabled: Boolean(user && conversationId && conversationQuery.data && !isDemo),
+    retry: false,
+    refetchInterval:
+      user && conversationId && !isDemo && !isRealtimeConnected && !isThreadAccessRevoked
+        ? 15_000
+        : false,
+    refetchIntervalInBackground: false,
+  });
+
+  const messageAttemptQuery = useQuery({
+    queryKey: [
+      "conversation-message-attempt",
+      user?.id,
+      conversationId,
+      activeAttempt?.requestId,
+    ],
+    queryFn: () =>
+      getConversationMessageAttempt(conversationId!, activeAttempt!.requestId),
+    enabled: Boolean(
+      user &&
+        conversationId &&
+        !isDemo &&
+        activeAttempt &&
+        (activeAttempt.status === "PENDING" || activeAttempt.status === "UNKNOWN"),
+    ),
+    refetchInterval: (query) => {
+      const currentStatus =
+        query.state.data?.attempt.status ?? activeAttempt?.status;
+      if (currentStatus === "PENDING") return isRealtimeConnected ? 1_500 : 5_000;
+      if (currentStatus === "UNKNOWN") return isRealtimeConnected ? 5_000 : 10_000;
+      return false;
+    },
+    refetchIntervalInBackground: false,
+  });
+
+  useEffect(() => {
+    if (!user?.id || !conversationId || isDemo || !activeThreadKey) return;
+    let disposed = false;
+    let cleanupSocket: (() => void) | null = null;
+
+    const refreshOpenThread = () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["conversation", user.id, isDemo, conversationId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["conversation-messages", user.id, isDemo, conversationId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["reply-eligibility", user.id, isDemo, conversationId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["conversation-message-attempt", user.id, conversationId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["conversations", user.id],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["agent-inbox-pages", user.id],
+      });
+    };
+
+    void import("../lib/realtime")
+      .then(({ createRealtimeClient }) => {
+        if (disposed) return;
+        const socket = createRealtimeClient(getAccessToken);
+
+        const onConnect = () => {
+          if (disposed) return;
+          setRealtimeState({ key: activeThreadKey, value: true });
+          refreshOpenThread();
+          socket.emit("conversation.join", { conversationId }, (ack: unknown) => {
+            if (disposed || user.role !== "AGENT") return;
+            const hasError =
+              typeof ack === "object" &&
+              ack !== null &&
+              "error" in ack &&
+              Boolean(ack.error);
+            if (hasError) {
+              setRevokedThreadKey(activeThreadKey);
+            } else {
+              setRevokedThreadKey((current) =>
+                current === activeThreadKey ? null : current,
+              );
+            }
+          });
+        };
+
+        const onDisconnect = () => {
+          if (!disposed) setRealtimeState({ key: activeThreadKey, value: false });
+        };
+
+        const onConnectError = () => {
+          if (!disposed) setRealtimeState({ key: activeThreadKey, value: false });
+        };
+
+        const onConversationEvent = (payload: unknown) => {
+          if (typeof payload !== "object" || payload === null) return;
+          const event = payload as {
+            conversationId?: unknown;
+            assignedAgentId?: unknown;
+            previousAgentId?: unknown;
+          };
+          if (event.conversationId !== conversationId) return;
+
+          if (user.role === "AGENT") {
+            if (
+              event.previousAgentId === user.id &&
+              event.assignedAgentId !== user.id
+            ) {
+              setRevokedThreadKey(activeThreadKey);
+            } else if (event.assignedAgentId === user.id) {
+              setRevokedThreadKey((current) =>
+                current === activeThreadKey ? null : current,
+              );
+            }
+          }
+          refreshOpenThread();
+        };
+
+        socket.on("connect", onConnect);
+        socket.on("disconnect", onDisconnect);
+        socket.on("connect_error", onConnectError);
+        socket.on("conversation.assigned", onConversationEvent);
+        socket.on("conversation.reassigned", onConversationEvent);
+        socket.on("conversation.status_changed", onConversationEvent);
+        socket.on("message.received", onConversationEvent);
+        socket.on("message.sent", onConversationEvent);
+        socket.connect();
+
+        cleanupSocket = () => {
+          socket.off("connect", onConnect);
+          socket.off("disconnect", onDisconnect);
+          socket.off("connect_error", onConnectError);
+          socket.off("conversation.assigned", onConversationEvent);
+          socket.off("conversation.reassigned", onConversationEvent);
+          socket.off("conversation.status_changed", onConversationEvent);
+          socket.off("message.received", onConversationEvent);
+          socket.off("message.sent", onConversationEvent);
+          if (socket.connected) socket.emit("conversation.leave", { conversationId });
+          socket.disconnect();
+        };
+      })
+      .catch(() => {
+        if (!disposed) setRealtimeState({ key: activeThreadKey, value: false });
+      });
+
+    return () => {
+      disposed = true;
+      cleanupSocket?.();
+      setRealtimeState((current) =>
+        current.key === activeThreadKey
+          ? { key: activeThreadKey, value: false }
+          : current,
+      );
+    };
+  }, [activeThreadKey, conversationId, isDemo, queryClient, user?.id, user?.role]);
+
+  useEffect(() => {
+    if (user?.role !== "AGENT" || !activeThreadKey) return;
+    if (
+      errorStatus(conversationQuery.error) === 403 ||
+      errorStatus(conversationQuery.error) === 404 ||
+      errorStatus(replyEligibilityQuery.error) === 403 ||
+      errorStatus(replyEligibilityQuery.error) === 404
+    ) {
+      setRevokedThreadKey(activeThreadKey);
+    }
+  }, [
+    activeThreadKey,
+    conversationQuery.error,
+    replyEligibilityQuery.error,
+    user?.role,
+  ]);
+
+  const sendMessageMutation = useMutation({
+    mutationFn: ({ conversationId: targetId, text, requestId }: SendMessageVariables) =>
+      sendConversationMessage(targetId, { text, requestId }),
+    onSuccess: (result, variables) => {
+      const attempt = result.attempt;
+      persistAttempt(variables.storageKey, {
+        id: attempt.id,
+        requestId: attempt.requestId,
+        status: attempt.status,
+        errorCode: attempt.errorCode,
+        statusMessage: attemptMessage(attempt.message),
+        submittedText: variables.text,
+      });
+      if (attempt.status === "SENT") {
+        void queryClient.invalidateQueries({
+          queryKey: [
+            "conversation-messages",
+            variables.userId,
+            isDemo,
+            variables.conversationId,
+          ],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["conversations", variables.userId],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["agent-inbox-pages", variables.userId],
+        });
+      }
+    },
+    onError: (error, variables) => {
+      if (
+        user?.role === "AGENT" &&
+        (errorStatus(error) === 403 || errorStatus(error) === 404)
+      ) {
+        setRevokedThreadKey(`${variables.userId}:${variables.conversationId}`);
+        void queryClient.invalidateQueries({
+          queryKey: ["conversation", variables.userId, isDemo, variables.conversationId],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["conversations", variables.userId],
+        });
+      }
+      const isDefinitiveFailure =
+        error instanceof ApiError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408 &&
+        error.status !== 429;
+      persistAttempt(variables.storageKey, {
+        requestId: variables.requestId,
+        status: isDefinitiveFailure ? "FAILED" : "UNKNOWN",
+        errorCode: error instanceof ApiError ? error.code ?? null : null,
+        statusMessage: isDefinitiveFailure
+          ? error.message
+          : "Delivery could not be confirmed. We will check the send status before offering another send.",
+        submittedText: variables.text,
+      });
+    },
+  });
+
+  function sendDraft(text: string) {
+    if (!user?.id || !conversationId || !activeStorageKey || isDemo) return;
+    if (
+      sendMessageMutation.isPending ||
+      activeAttempt?.status === "PENDING" ||
+      activeAttempt?.status === "UNKNOWN"
+    ) {
+      return;
+    }
+    let requestId: string;
+    try {
+      requestId = createRequestId();
+    } catch (error) {
+      setSendSetupError(errorMessage(error, "A secure request ID could not be created."));
+      return;
+    }
+    setSendSetupError(null);
+    persistAttempt(activeStorageKey, {
+      requestId,
+      status: "PENDING",
+      errorCode: null,
+      statusMessage: null,
+      submittedText: text,
+    });
+    sendMessageMutation.mutate({
+      userId: user.id,
+      conversationId,
+      storageKey: activeStorageKey,
+      requestId,
+      text,
+    });
+  }
+
+  function retryOrCheckAttempt() {
+    if (!activeAttempt) return;
+    if (activeAttempt.status === "UNKNOWN") {
+      void messageAttemptQuery.refetch();
+      return;
+    }
+    if (activeAttempt.status === "FAILED") {
+      sendDraft(activeAttempt.submittedText || draft);
+    }
+  }
 
   const conversationItems =
     conversationsQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const conversationTotal = conversationsQuery.data?.pages[0]?.total ?? 0;
   const conversation = conversationQuery.data;
+  const eligibility: ConversationReplyEligibilityResponseDto = isDemo
+    ? { allowed: false, reason: "Replies are disabled in sample data.", expiresAt: null }
+    : replyEligibilityQuery.data ?? {
+        allowed: false,
+        reason: replyEligibilityQuery.isError
+          ? errorMessage(replyEligibilityQuery.error, "Reply eligibility could not be checked.")
+          : "Checking reply eligibility…",
+        expiresAt: null,
+      };
+  const composerEligibility: ConversationReplyEligibilityResponseDto =
+    !eligibility.allowed && !eligibility.reason?.trim()
+      ? {
+          ...eligibility,
+          reason: "Replies are not available for this conversation.",
+        }
+      : eligibility;
+  const composerStatus = toReplyStatus(activeAttempt?.status);
+  const composerStatusMessage =
+    activeAttempt?.statusMessage ??
+    (messageAttemptQuery.isError && activeAttempt?.status === "UNKNOWN"
+      ? "The status check failed. Select Check status to try again."
+      : null);
   const timelineMessages = useMemo(
     () =>
       (messagesQuery.data?.pages.flatMap((page) => page.items) ?? []).sort(
@@ -304,6 +991,85 @@ export function InboxPreview() {
       ),
     [messagesQuery.data],
   );
+
+  const polledAttempt = messageAttemptQuery.data?.attempt;
+  useEffect(() => {
+    if (
+      !activeStorageKey ||
+      !activeAttempt ||
+      !polledAttempt ||
+      polledAttempt.requestId !== activeAttempt.requestId
+    ) {
+      return;
+    }
+    const nextAttempt: StoredMessageAttempt = {
+      id: polledAttempt.id,
+      requestId: polledAttempt.requestId,
+      status: polledAttempt.status,
+      errorCode: polledAttempt.errorCode,
+      statusMessage: attemptMessage(polledAttempt.message),
+      submittedText: activeAttempt.submittedText,
+      draftCleared: activeAttempt.draftCleared,
+    };
+    if (
+      activeAttempt.id === nextAttempt.id &&
+      activeAttempt.status === nextAttempt.status &&
+      activeAttempt.errorCode === nextAttempt.errorCode &&
+      activeAttempt.statusMessage === nextAttempt.statusMessage &&
+      (activeAttempt.status !== "SENT" || activeAttempt.draftCleared)
+    ) {
+      return;
+    }
+    persistAttempt(activeStorageKey, nextAttempt);
+    if (nextAttempt.status === "SENT" && user?.id) {
+      void queryClient.invalidateQueries({
+        queryKey: ["conversation-messages", user.id, isDemo, conversationId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["conversations", user.id],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["agent-inbox-pages", user.id],
+      });
+    }
+  }, [
+    activeAttempt,
+    activeStorageKey,
+    conversationId,
+    isDemo,
+    persistAttempt,
+    polledAttempt,
+    queryClient,
+    user?.id,
+  ]);
+
+  useEffect(() => {
+    if (
+      !user?.id ||
+      !conversationId ||
+      isDemo ||
+      !conversationQuery.data ||
+      !messagesQuery.isSuccess ||
+      messagesQuery.isFetching
+    ) {
+      return;
+    }
+    const latestMessageId = timelineMessages.at(-1)?.id ?? "empty";
+    const markerKey = `${user.id}:${conversationId}:${latestMessageId}`;
+    if (readMarkerKeyRef.current === markerKey || isMarkReadPending) return;
+    readMarkerKeyRef.current = markerKey;
+    markRead({ conversationId, markerKey });
+  }, [
+    conversationId,
+    conversationQuery.data,
+    isDemo,
+    isMarkReadPending,
+    markRead,
+    messagesQuery.isSuccess,
+    messagesQuery.isFetching,
+    timelineMessages,
+    user?.id,
+  ]);
 
   useLayoutEffect(() => {
     if (!conversationId) {
@@ -423,25 +1189,89 @@ export function InboxPreview() {
                   ))}
               </select>
             </label>
-            <label className="form-field" htmlFor="inbox-page-filter">
-              <span>Facebook Page</span>
-              <select
-                disabled={pagesQuery.isPending || pagesQuery.isError}
-                id="inbox-page-filter"
-                onChange={(event) => setPageId(event.target.value)}
-                value={pageId}
+            {user?.role === "AGENT" ? (
+              <div className="form-field">
+                <span>Facebook Pages</span>
+                {agentInboxPages ? (
+                  <AgentPagePicker
+                    onDone={savePageSelection}
+                    pages={agentInboxPages.items}
+                    selectedPageIds={selectedPageIds}
+                  />
+                ) : agentInboxPagesQuery.isError ? (
+                  <Button
+                    onClick={() => void agentInboxPagesQuery.refetch()}
+                    variant="outline"
+                  >
+                    Retry Page filters
+                  </Button>
+                ) : (
+                  <span role="status">Loading assigned Pages…</span>
+                )}
+              </div>
+            ) : (
+              <label className="form-field" htmlFor="inbox-page-filter">
+                <span>Facebook Page</span>
+                <select
+                  disabled={pagesQuery.isPending || pagesQuery.isError}
+                  id="inbox-page-filter"
+                  onChange={(event) => setPageId(event.target.value)}
+                  value={pageId}
+                >
+                  <option value="">All available Pages</option>
+                  {pagesQuery.data?.map((page) => (
+                    <option key={page.id} value={page.id}>{page.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div
+              aria-label="Conversation quick filters"
+              role="group"
+              style={{ display: "flex", alignItems: "end", gap: "0.4rem", flexWrap: "wrap" }}
+            >
+              <Button
+                aria-pressed={unreadOnly}
+                onClick={() => setUnreadOnly((value) => !value)}
+                size="small"
+                variant={unreadOnly ? "default" : "outline"}
               >
-                <option value="">All available Pages</option>
-                {pagesQuery.data?.map((page) => (
-                  <option key={page.id} value={page.id}>{page.name}</option>
-                ))}
-              </select>
-            </label>
+                Unread
+              </Button>
+              <Button
+                aria-pressed={needsReplyOnly}
+                onClick={() => setNeedsReplyOnly((value) => !value)}
+                size="small"
+                variant={needsReplyOnly ? "default" : "outline"}
+              >
+                Needs reply
+              </Button>
+              {canFilterOverdue && (
+                <Button
+                  aria-pressed={overdueOnly}
+                  onClick={() => setOverdueOnly((value) => !value)}
+                  size="small"
+                  variant={overdueOnly ? "default" : "outline"}
+                >
+                  Overdue
+                </Button>
+              )}
+            </div>
           </div>
 
           {pagesQuery.isError && (
             <p className="inbox-inline-error" role="status">
               Page filters are unavailable. The conversation list can still be used.
+            </p>
+          )}
+          {agentInboxPagesQuery.isError && user?.role === "AGENT" && (
+            <p className="inbox-inline-error" role="status">
+              Assigned Page filters could not be loaded. The inbox is showing all assigned Pages.
+            </p>
+          )}
+          {pageSelectionMutation.isError && (
+            <p className="inbox-inline-error" role="alert">
+              Page selection could not be saved. Retry the selection.
             </p>
           )}
 
@@ -473,15 +1303,15 @@ export function InboxPreview() {
               <div className="inbox-state">
                 <div className="inbox-state-icon" aria-hidden="true"><Inbox size={20} /></div>
                 <p className="inbox-state-title">
-                  {search || status || pageId
+                  {search || status || pageId || selectedPageIds.length || unreadOnly || needsReplyOnly || (canFilterOverdue && overdueOnly)
                     ? "No conversations match these filters."
-                    : user?.role === "AGENT" && pagesQuery.data?.length === 0
+                    : user?.role === "AGENT" && agentInboxPages?.items.length === 0
                       ? "No Pages are assigned to this account."
                       : user?.role === "AGENT"
                         ? "No assigned conversations yet."
                         : "No conversations are available yet."}
                 </p>
-                {user?.role === "AGENT" && pagesQuery.data?.length === 0 && !search && !status && !pageId && (
+                {user?.role === "AGENT" && agentInboxPages?.items.length === 0 && !search && !status && !pageId && (
                   <p className="account-status-note">Ask an administrator to assign one or more Facebook Pages to your account.</p>
                 )}
               </div>
@@ -511,6 +1341,24 @@ export function InboxPreview() {
                           <span className="inbox-conversation-meta">
                             <span className="page-chip">{item.page.name}</span>
                             <span className={STATUS_CLASSES[item.status]}>{STATUS_LABELS[item.status]}</span>
+                            {item.isUnread && (
+                              <span
+                                aria-label="Unread conversation"
+                                className="status-pill status-pill--unread"
+                              >
+                                Unread
+                              </span>
+                            )}
+                            {needsReply(item) && (
+                              <span className="status-pill status-pill--needs-reply">
+                                Needs reply
+                              </span>
+                            )}
+                            {item.isReplyOverdue && (
+                              <span className="status-pill status-pill--unread">
+                                Reply overdue
+                              </span>
+                            )}
                           </span>
                         </span>
                       </button>
@@ -610,6 +1458,18 @@ export function InboxPreview() {
                   <span className={STATUS_CLASSES[conversation.status]}>
                     {STATUS_LABELS[conversation.status]}
                   </span>
+                  {needsReply(conversation) && (
+                    <span className="status-pill status-pill--needs-reply">Needs reply</span>
+                  )}
+                  {conversation.isReplyOverdue && (
+                    <span className="status-pill status-pill--unread">Reply overdue</span>
+                  )}
+                  {conversation.replyDeadlineAt && needsReply(conversation) && (
+                    <span>Reply due {formatTime(conversation.replyDeadlineAt)}</span>
+                  )}
+                  {conversation.lastInboundAt && conversation.status === "WAITING_CUSTOMER" && (
+                    <span>Waiting since {formatTime(conversation.lastInboundAt)}</span>
+                  )}
                   <span>
                     {conversation.assignedAgent
                       ? `Assigned to ${conversation.assignedAgent.fullName || "an agent"}`
@@ -631,6 +1491,23 @@ export function InboxPreview() {
                   </Button>
                 )}
               </div>
+              {isMarkReadError && !isDemo && (
+                <p className="inbox-inline-error" role="alert">
+                  Messages could not be marked as read.
+                  <Button
+                    onClick={() => {
+                      if (!user?.id || !conversationId) return;
+                      const markerKey = `${user.id}:${conversationId}:${timelineMessages.at(-1)?.id ?? "empty"}`;
+                      readMarkerKeyRef.current = markerKey;
+                      markRead({ conversationId, markerKey });
+                    }}
+                    size="small"
+                    variant="outline"
+                  >
+                    Retry
+                  </Button>
+                </p>
+              )}
 
               <div
                 aria-label="Conversation message history"
@@ -696,6 +1573,29 @@ export function InboxPreview() {
                 <p className="inbox-inline-error" role="status">
                   History refresh failed. Showing the messages already loaded.
                 </p>
+              )}
+              {user?.role === "AGENT" && isThreadAccessRevoked ? (
+                <p className="inbox-inline-error" role="alert">
+                  Access to this conversation was revoked. Your draft remains saved for this conversation.
+                </p>
+              ) : (
+                <ReplyComposer
+                  draft={draft}
+                  eligibility={composerEligibility}
+                  onDraftChange={updateDraft}
+                  onRetry={
+                    activeAttempt?.status === "FAILED" || activeAttempt?.status === "UNKNOWN"
+                      ? retryOrCheckAttempt
+                      : undefined
+                  }
+                  onSend={sendDraft}
+                  pageName={conversation.page.name}
+                  status={composerStatus}
+                  statusMessage={composerStatusMessage}
+                />
+              )}
+              {sendSetupError && (
+                <p className="inbox-inline-error" role="alert">{sendSetupError}</p>
               )}
             </>
           ) : null}

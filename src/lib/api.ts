@@ -3,11 +3,15 @@ import type {
   ApiErrorResponseDto,
   AuthTokenResponseDto,
   AgentListResponseDto,
+  AgentInboxPagesResponseDto,
   AssignPageAgentDto,
   CompleteOnboardingDto,
   ConversationDetailResponseDto,
   ConversationListResponseDto,
   ConversationMessageListResponseDto,
+  ConversationReadMarkerResponseDto,
+  ConversationReplyEligibilityResponseDto,
+  ConversationMessageAttemptResponseDto,
   CreatePageConfigurationDto,
   CreateAdminDto,
   CreateAdminResponseDto,
@@ -22,6 +26,7 @@ import type {
   LoginDto,
   ListConversationMessagesQueryDto,
   ListConversationsQueryDto,
+  CreateMessageAttemptDto,
   PageAgentMembershipListResponseDto,
   PageAgentRemovalResultDto,
   PageConnectionCheckResponseDto,
@@ -36,6 +41,7 @@ import type {
   SetPageActiveDto,
   SeedStatusResponseDto,
   UpdatePageConfigurationDto,
+  UpdateAgentInboxPagesDto,
 } from "../types/api";
 
 export type ApiErrorPayload = ApiErrorResponseDto["error"];
@@ -124,6 +130,13 @@ export function signIn(input: LoginDto) {
   return apiRequest<AuthTokenResponseDto>("/auth/login", {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+export function refreshAuthSession(refreshToken: string) {
+  return apiRequest<AuthTokenResponseDto>("/auth/refresh", {
+    method: "POST",
+    body: JSON.stringify({ refreshToken }),
   });
 }
 
@@ -251,6 +264,17 @@ export function getAgents() {
   return apiRequest<AgentListResponseDto>("/agents");
 }
 
+export function getMyInboxPages() {
+  return apiRequest<AgentInboxPagesResponseDto>("/agents/me/inbox-pages");
+}
+
+export function updateMyInboxPages(input: UpdateAgentInboxPagesDto) {
+  return apiRequest<AgentInboxPagesResponseDto>("/agents/me/inbox-pages", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
 export function getPageAgentMemberships(pageId: string) {
   return apiRequest<PageAgentMembershipListResponseDto>(
     `/pages/${encodeURIComponent(pageId)}/agents`,
@@ -279,6 +303,10 @@ export function listConversations(input: ListConversationsQueryDto = {}) {
   if (input.status) query.set("status", input.status);
   if (input.assignedAgentId) query.set("assignedAgentId", input.assignedAgentId);
   if (input.pageId) query.set("pageId", input.pageId);
+  input.pageIds?.forEach((pageId) => query.append("pageIds", pageId));
+  if (input.unreadOnly) query.set("unreadOnly", "true");
+  if (input.needsReplyOnly) query.set("needsReplyOnly", "true");
+  if (input.overdueOnly) query.set("overdueOnly", "true");
   if (input.search) query.set("search", input.search);
   if (input.page !== undefined) query.set("page", String(input.page));
   if (input.limit !== undefined) query.set("limit", String(input.limit));
@@ -289,6 +317,38 @@ export function listConversations(input: ListConversationsQueryDto = {}) {
 export function getConversation(conversationId: string) {
   return apiRequest<ConversationDetailResponseDto>(
     `/conversations/${encodeURIComponent(conversationId)}`,
+  );
+}
+
+export function getConversationReplyEligibility(conversationId: string) {
+  return apiRequest<ConversationReplyEligibilityResponseDto>(
+    `/conversations/${encodeURIComponent(conversationId)}/reply-eligibility`,
+  );
+}
+
+export function markConversationRead(conversationId: string) {
+  return apiRequest<ConversationReadMarkerResponseDto>(
+    `/conversations/${encodeURIComponent(conversationId)}/read`,
+    { method: "POST" },
+  );
+}
+
+export function sendConversationMessage(
+  conversationId: string,
+  input: CreateMessageAttemptDto,
+) {
+  return apiRequest<ConversationMessageAttemptResponseDto>(
+    `/conversations/${encodeURIComponent(conversationId)}/messages`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function getConversationMessageAttempt(
+  conversationId: string,
+  requestId: string,
+) {
+  return apiRequest<ConversationMessageAttemptResponseDto>(
+    `/conversations/${encodeURIComponent(conversationId)}/message-attempts/${encodeURIComponent(requestId)}`,
   );
 }
 
