@@ -15,7 +15,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test:e2e:browser": "playwright test",
-    "test:e2e:browser:headed": "playwright test --headed"
+    "test:e2e:browser:headed": "playwright test --headed",
+    "test:e2e:postgres": "playwright test --config playwright.postgres.config.cjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.66.0",
