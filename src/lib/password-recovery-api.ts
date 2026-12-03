@@ -18,6 +18,7 @@ export function requestPasswordRecovery(input: RequestPasswordRecoveryDto) {
   return apiRequest<PasswordRecoveryAcceptedResponseDto>(
     '/auth/password-recovery',
     { method: 'POST', body: JSON.stringify(input) },
+    false,
   );
 }
 
@@ -25,5 +26,5 @@ export function resetPassword(input: ResetPasswordDto) {
   return apiRequest<void>('/auth/password-recovery/reset', {
     method: 'POST',
     body: JSON.stringify(input),
-  });
+  }, false);
 }

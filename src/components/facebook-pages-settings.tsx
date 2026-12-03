@@ -1,5 +1,7 @@
+import { ScrollArea } from "./ui/scroll-area";
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   checkPageConnection,
   createPageConfiguration,
@@ -52,7 +54,7 @@ function startOfDayInZone(date: string, timeZone: string): Date | null {
   const targetWallTime = Date.UTC(year, month - 1, day);
 
   try {
-    const formatter = new Intl.DateTimeFormat("en-CA", {
+    const formatter = new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", {
       timeZone,
       year: "numeric",
       month: "2-digit",
@@ -62,15 +64,14 @@ function startOfDayInZone(date: string, timeZone: string): Date | null {
       second: "2-digit",
       hourCycle: "h23",
     });
-    let candidate = targetWallTime;
-    for (let attempt = 0; attempt < 4; attempt += 1) {
+    const wallTimeAt = (instant: number) => {
       const parts = Object.fromEntries(
         formatter
-          .formatToParts(new Date(candidate))
+          .formatToParts(new Date(instant))
           .filter((part) => part.type !== "literal")
           .map((part) => [part.type, Number(part.value)]),
       );
-      const representedWallTime = Date.UTC(
+      return Date.UTC(
         parts.year,
         parts.month - 1,
         parts.day,
@@ -78,11 +79,18 @@ function startOfDayInZone(date: string, timeZone: string): Date | null {
         parts.minute,
         parts.second,
       );
-      const correction = representedWallTime - candidate;
-      if (correction === 0) break;
-      candidate -= correction;
+    };
+    const offsets = new Set<number>();
+    for (let hours = -36; hours <= 36; hours += 6) {
+      const probe = targetWallTime + hours * 3_600_000;
+      offsets.add(wallTimeAt(probe) - probe);
     }
-    return new Date(candidate);
+    const candidates = [...offsets]
+      .map((offset) => targetWallTime - offset)
+      .filter((instant) => wallTimeAt(instant) === targetWallTime);
+
+    // A clock change can repeat midnight. Use the earlier instant, as the API does.
+    return candidates.length ? new Date(Math.min(...candidates)) : null;
   } catch {
     return null;
   }
@@ -175,7 +183,9 @@ function syncContinuationMessage(run: PageHistorySyncRunResponseDto) {
   if (run.status === "PARTIAL") {
     return "More history remains. Continue the sync to finish this import.";
   }
-  return "More history is queued and will continue automatically.";
+  if (run.status === "RUNNING") return "The worker is processing this batch.";
+  if (run.status === "COOLDOWN") return "The worker will retry from the saved checkpoint.";
+  return "The next batch is queued.";
 }
 
 export function FacebookPagesSettingsPage() {
@@ -252,11 +262,18 @@ export function FacebookPagesSettingsPage() {
       pendingAction === "" &&
       !saving,
   );
-  const canRunReconciliation = Boolean(
-    canRunSync && !selectedPage?.backfillPending,
+  const cutoffSettingsChanged = Boolean(
+    selectedPage &&
+    (conversationStartDate !== selectedPage.conversationStartDate ||
+      timeZone.trim() !== (selectedPage.timeZone?.trim() || DEFAULT_TIME_ZONE)),
   );
+  const savedCutoff = selectedPage?.cutoffAt ? new Date(selectedPage.cutoffAt) : null;
+  const cutoffPreview =
+    !cutoffSettingsChanged && savedCutoff && !Number.isNaN(savedCutoff.getTime())
+      ? savedCutoff
+      : proposedCutoff;
   const isBackfillMove = useMemo(() => {
-    if (!selectedPage || !proposedCutoff) return false;
+    if (!selectedPage || !proposedCutoff || !cutoffSettingsChanged) return false;
     const previousCutoff = selectedPage.cutoffAt
       ? new Date(selectedPage.cutoffAt)
       : selectedPage.conversationStartDate && selectedPage.timeZone
@@ -270,12 +287,12 @@ export function FacebookPagesSettingsPage() {
         !Number.isNaN(previousCutoff.getTime()) &&
         proposedCutoff.getTime() < previousCutoff.getTime(),
     );
-  }, [proposedCutoff, selectedPage]);
+  }, [cutoffSettingsChanged, proposedCutoff, selectedPage]);
 
   function clearFeedback() {
     setFormError("");
-    setNotice("");
     setActionError("");
+    setNotice("");
   }
 
   function startNewPage() {
@@ -342,8 +359,7 @@ export function FacebookPagesSettingsPage() {
         const input = {
           name: name.trim(),
           category: category.trim(),
-          conversationStartDate,
-          timeZone: timeZone.trim(),
+          ...(cutoffSettingsChanged ? { conversationStartDate, timeZone: timeZone.trim() } : {}),
           humanAgentEnabled,
           ...(accessToken.trim() ? { accessToken: accessToken.trim() } : {}),
           ...(isBackfillMove ? { confirmBackfill: true } : {}),
@@ -358,7 +374,7 @@ export function FacebookPagesSettingsPage() {
         setHumanAgentEnabled(updated.humanAgentEnabled);
         setAccessToken("");
         setBackfillConfirmed(false);
-        setNotice("Page settings saved. The access token was not returned to the browser.");
+        toast.success("Page settings saved", { description: updated.name });
       } else {
         const created = await createPageConfiguration({
           metaPageId: metaPageId.trim(),
@@ -377,7 +393,7 @@ export function FacebookPagesSettingsPage() {
         setTimeZone(created.timeZone || DEFAULT_TIME_ZONE);
         setHumanAgentEnabled(created.humanAgentEnabled);
         setAccessToken("");
-        setNotice("Facebook Page added. Its access token was not returned to the browser.");
+        toast.success("Facebook Page added", { description: created.name });
       }
       await refreshPages();
     } catch {
@@ -395,11 +411,11 @@ export function FacebookPagesSettingsPage() {
     try {
       const result = await checkPageConnection(selectedPage.id);
       await refreshPages();
-      setNotice(
-        result.verified
-          ? "Connection verified."
-          : "Connection check completed. Review the status above.",
-      );
+      if (result.verified) {
+        setNotice("Connection verified.");
+      } else {
+        setActionError(result.message);
+      }
     } catch {
       setActionError("The connection check could not be completed. Try again.");
       await refreshPages();
@@ -415,7 +431,10 @@ export function FacebookPagesSettingsPage() {
     setPendingAction("active");
     try {
       await setPageActive(selectedPage.id, { isActive });
-      await refreshPages();
+      await Promise.all([
+        refreshPages(),
+        queryClient.invalidateQueries({ queryKey: ["facebook-pages"] }),
+      ]);
       setNotice(isActive ? "Page activated." : "Page deactivated.");
     } catch {
       setActionError("The Page status could not be changed. Try again.");
@@ -452,7 +471,6 @@ export function FacebookPagesSettingsPage() {
     if (
       !selectedPage ||
       !canRunSync ||
-      (mode === "RECONCILIATION" && selectedPage.backfillPending) ||
       isDemo ||
       !isSuperAdmin
     ) {
@@ -682,7 +700,7 @@ export function FacebookPagesSettingsPage() {
                   </Button>
                 )}
                 <Button
-                  disabled={!canRunReconciliation || syncRunsQuery.isPending}
+                  disabled={!canRunSync || syncRunsQuery.isPending}
                   onClick={() => void handleStartSync("RECONCILIATION")}
                   variant="outline"
                 >
@@ -694,7 +712,7 @@ export function FacebookPagesSettingsPage() {
 
               {selectedPage.backfillPending && (
                 <p className="page-sync-note" role="status">
-                  A confirmed earlier history window is waiting to be imported.
+                  Backfill stays pending until the earlier history import completes. Reconciliation recovers missed live messages separately.
                 </p>
               )}
               {!selectedPage.isActive && (
@@ -720,52 +738,59 @@ export function FacebookPagesSettingsPage() {
                   <Button onClick={() => void syncRunsQuery.refetch()} variant="outline">Retry</Button>
                 </div>
               ) : syncRunsQuery.data?.length ? (
-                <ol className="page-sync-list" aria-label="Recent Page history sync runs">
-                  {syncRunsQuery.data.map((run) => (
-                    <li className="page-sync-item" key={run.id}>
-                      <div className="page-sync-item-heading">
-                        <strong>{syncModeLabel(run.mode)}</strong>
-                        <span className={syncStatusClass(run.status)}>{syncStatusLabel(run.status)}</span>
-                      </div>
-                      <time dateTime={run.startedAt ?? run.createdAt}>
-                        {formatDateTime(run.startedAt ?? run.createdAt)}
-                      </time>
-                      <dl className="page-sync-metrics">
-                        <div><dt>Pages scanned</dt><dd>{run.pagesScanned}</dd></div>
-                        <div><dt>Conversations scanned</dt><dd>{run.conversationsScanned}</dd></div>
-                        <div><dt>Conversations imported</dt><dd>{run.conversationsImported}</dd></div>
-                        <div><dt>Messages imported</dt><dd>{run.messagesImported}</dd></div>
-                        <div><dt>Messages skipped</dt><dd>{run.messagesSkipped}</dd></div>
-                        <div><dt>Attempts</dt><dd>{run.attempts}</dd></div>
-                      </dl>
-                      {run.hasMore && (
-                        <p className="page-sync-note">{syncContinuationMessage(run)}</p>
-                      )}
-                      {run.lastErrorCode && (
-                        <p className="page-sync-error-code">Failure code: {run.lastErrorCode}</p>
-                      )}
-                      {run.status === "FAILED" && (
-                        <Button
-                          disabled={
-                            isDemo ||
-                            !isSuperAdmin ||
-                            !selectedPage.isActive ||
-                            !selectedPage.hasCredentials ||
-                            !selectedPage.cutoffAt ||
-                            (run.mode === "BACKFILL" && !selectedPage.backfillPending) ||
-                            pendingAction !== "" ||
-                            pendingSyncRun
-                          }
-                          onClick={() => void handleReplaySync(run)}
-                          size="small"
-                          variant="outline"
-                        >
-                          {pendingAction === `sync-replay:${run.id}` ? "Queueing replay…" : "Replay failed sync"}
-                        </Button>
-                      )}
-                    </li>
-                  ))}
-                </ol>
+                <ScrollArea className="page-sync-scroll">
+                  <ol className="page-sync-list" aria-label="Recent Page history sync runs">
+                    {syncRunsQuery.data.map((run) => (
+                      <li className="page-sync-item" key={run.id}>
+                        <div className="page-sync-item-heading">
+                          <strong>{syncModeLabel(run.mode)}</strong>
+                          <span className={syncStatusClass(run.status)}>{syncStatusLabel(run.status)}</span>
+                        </div>
+                        <time dateTime={run.startedAt ?? run.createdAt}>
+                          {formatDateTime(run.startedAt ?? run.createdAt)}
+                        </time>
+                        {pageSyncIsActive(run) && (
+                          <span className="page-sync-note">
+                            Last worker update <time dateTime={run.updatedAt}>{formatDateTime(run.updatedAt)}</time>
+                          </span>
+                        )}
+                        <dl className="page-sync-metrics">
+                          <div><dt>Meta result batches</dt><dd>{run.pagesScanned}</dd></div>
+                          <div><dt>Conversations scanned</dt><dd>{run.conversationsScanned}</dd></div>
+                          <div><dt>Conversations imported</dt><dd>{run.conversationsImported}</dd></div>
+                          <div><dt>Messages imported</dt><dd>{run.messagesImported}</dd></div>
+                          <div><dt>Messages skipped</dt><dd>{run.messagesSkipped}</dd></div>
+                          <div><dt>Attempts</dt><dd>{run.attempts}</dd></div>
+                        </dl>
+                        {run.hasMore && (
+                          <p className="page-sync-note">{syncContinuationMessage(run)}</p>
+                        )}
+                        {run.lastErrorCode && (
+                          <p className="page-sync-error-code">Failure code: {run.lastErrorCode}</p>
+                        )}
+                        {run.status === "FAILED" && (
+                          <Button
+                            disabled={
+                              isDemo ||
+                              !isSuperAdmin ||
+                              !selectedPage.isActive ||
+                              !selectedPage.hasCredentials ||
+                              !selectedPage.cutoffAt ||
+                              (run.mode === "BACKFILL" && !selectedPage.backfillPending) ||
+                              pendingAction !== "" ||
+                              pendingSyncRun
+                            }
+                            onClick={() => void handleReplaySync(run)}
+                            size="small"
+                            variant="outline"
+                          >
+                            {pendingAction === `sync-replay:${run.id}` ? "Queueing replay…" : "Replay failed sync"}
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                </ScrollArea>
               ) : (
                 <p className="account-status-note">No history sync has been requested for this Page.</p>
               )}
@@ -796,37 +821,39 @@ export function FacebookPagesSettingsPage() {
                     <Button onClick={() => void webhookFailuresQuery.refetch()} variant="outline">Retry</Button>
                   </div>
                 ) : webhookFailuresQuery.data?.length ? (
-                  <ol className="page-sync-list page-webhook-list" aria-label="Failed webhook events">
-                    {webhookFailuresQuery.data.map((receipt) => (
-                      <li className="page-sync-item page-webhook-item" key={receipt.id}>
-                        <div className="page-sync-item-heading">
-                          <strong>Webhook event</strong>
-                          <span className="page-sync-status page-sync-status--failed">Failed</span>
-                        </div>
-                        <dl className="page-sync-metrics">
-                          <div><dt>Event time</dt><dd>{formatDateTime(receipt.eventTimestamp)}</dd></div>
-                          <div><dt>Received</dt><dd>{formatDateTime(receipt.receivedAt)}</dd></div>
-                          <div><dt>Attempts</dt><dd>{receipt.attempts}</dd></div>
-                        </dl>
-                        {receipt.lastErrorCode && (
-                          <p className="page-sync-error-code">Failure code: {receipt.lastErrorCode}</p>
-                        )}
-                        <Button
-                          disabled={
-                            isDemo ||
-                            !isSuperAdmin ||
-                            !selectedPage.isActive ||
-                            pendingAction !== ""
-                          }
-                          onClick={() => void handleReplayWebhook(receipt.id)}
-                          size="small"
-                          variant="outline"
-                        >
-                          {pendingAction === `webhook-replay:${receipt.id}` ? "Queueing replay…" : "Replay failed event"}
-                        </Button>
-                      </li>
-                    ))}
-                  </ol>
+                  <ScrollArea className="page-sync-scroll">
+                    <ol className="page-sync-list page-webhook-list" aria-label="Failed webhook events">
+                      {webhookFailuresQuery.data.map((receipt) => (
+                        <li className="page-sync-item page-webhook-item" key={receipt.id}>
+                          <div className="page-sync-item-heading">
+                            <strong>Webhook event</strong>
+                            <span className="page-sync-status page-sync-status--failed">Failed</span>
+                          </div>
+                          <dl className="page-sync-metrics">
+                            <div><dt>Event time</dt><dd>{formatDateTime(receipt.eventTimestamp)}</dd></div>
+                            <div><dt>Received</dt><dd>{formatDateTime(receipt.receivedAt)}</dd></div>
+                            <div><dt>Attempts</dt><dd>{receipt.attempts}</dd></div>
+                          </dl>
+                          {receipt.lastErrorCode && (
+                            <p className="page-sync-error-code">Failure code: {receipt.lastErrorCode}</p>
+                          )}
+                          <Button
+                            disabled={
+                              isDemo ||
+                              !isSuperAdmin ||
+                              !selectedPage.isActive ||
+                              pendingAction !== ""
+                            }
+                            onClick={() => void handleReplayWebhook(receipt.id)}
+                            size="small"
+                            variant="outline"
+                          >
+                            {pendingAction === `webhook-replay:${receipt.id}` ? "Queueing replay…" : "Replay failed event"}
+                          </Button>
+                        </li>
+                      ))}
+                    </ol>
+                  </ScrollArea>
                 ) : (
                   <p className="account-status-note">No failed webhook events for this Page.</p>
                 )}
@@ -835,6 +862,7 @@ export function FacebookPagesSettingsPage() {
           )}
 
           {actionError && <p className="form-error" role="alert">{actionError}</p>}
+
           {notice && <p className="form-notice" role="status">{notice}</p>}
 
           <form className="page-settings-form" onSubmit={(event) => void handleSave(event)}>
@@ -913,12 +941,12 @@ export function FacebookPagesSettingsPage() {
               </label>
             </div>
             <p className="page-cutoff-preview" role="status">
-              {proposedCutoff
+              {cutoffPreview
                 ? `Effective cutoff preview: ${new Intl.DateTimeFormat(undefined, {
                     dateStyle: "medium",
                     timeStyle: "short",
                     timeZone: "UTC",
-                  }).format(proposedCutoff)} UTC.`
+                  }).format(cutoffPreview)} UTC.`
                 : "Enter a valid date and IANA time zone to preview the UTC cutoff."}
             </p>
             {isBackfillMove && (

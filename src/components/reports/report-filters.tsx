@@ -1,5 +1,7 @@
+import { ScrollArea } from "../ui/scroll-area";
+import { Select, SelectItem } from "../ui/select";
 import { Check, ChevronDown, Search } from "lucide-react";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { getFacebookPages } from "../../lib/api";
 import { useQuery } from "@tanstack/react-query";
 import type { FacebookPageListResponseDto } from "../../types/api";
@@ -14,6 +16,9 @@ const TIME_ZONES = [
   "America/New_York",
   "Europe/London",
 ];
+
+const EMPTY_PAGES: FacebookPageListResponseDto = [];
+const selectActivePages = (pages: FacebookPageListResponseDto) => pages.filter((page) => page.isActive);
 
 function pageName(page: FacebookPageListResponseDto[number]) {
   return page.name;
@@ -37,7 +42,7 @@ function PageFilter({ selectedIds, pages, onChange }: PageFilterProps) {
   const selectedPages = pages.filter((page) => selectedIds.includes(page.id));
   const label =
     selectedIds.length === 0 || allSelected
-      ? "All Pages"
+      ? "All active Pages"
       : selectedIds.length === 1
         ? selectedPages[0]?.name ?? "1 Page selected"
         : `${selectedIds.length} Pages selected`;
@@ -81,7 +86,7 @@ function PageFilter({ selectedIds, pages, onChange }: PageFilterProps) {
               Select all
             </button>
             <button type="button" onClick={() => onChange([])}>
-              Reset to all Pages
+              Reset to all active Pages
             </button>
           </div>
           <label className="report-page-filter-search">
@@ -93,7 +98,7 @@ function PageFilter({ selectedIds, pages, onChange }: PageFilterProps) {
               value={search}
             />
           </label>
-          <div className="report-page-filter-list">
+          <ScrollArea className="report-page-filter-list">
             {visiblePages.map((page) => {
               const checked = selectedIds.length === 0 || selectedIds.includes(page.id);
               return (
@@ -116,7 +121,7 @@ function PageFilter({ selectedIds, pages, onChange }: PageFilterProps) {
               );
             })}
             {visiblePages.length === 0 && <p className="report-filter-empty">No Pages match that search.</p>}
-          </div>
+          </ScrollArea>
           <button
             className="button button--small report-page-filter-done"
             onClick={() => {
@@ -151,11 +156,24 @@ export function ReportFilterBar({
   pageLabel = "Pages",
 }: ReportFilterBarProps) {
   const pagesQuery = useQuery({
-    queryKey: ["report-page-options"],
+    queryKey: ["facebook-pages"],
     queryFn: getFacebookPages,
+    select: selectActivePages,
+    refetchOnMount: "always",
     staleTime: 60_000,
   });
-  const pages = pagesQuery.data ?? [];
+  const pages = pagesQuery.data ?? EMPTY_PAGES;
+  const selectedPageIds = useMemo(
+    () => filters.pageIds.filter((id) => pages.some((page) => page.id === id)),
+    [filters.pageIds, pages],
+  );
+
+  useEffect(() => {
+    if (pagesQuery.isSuccess && !pagesQuery.isFetching && selectedPageIds.length !== filters.pageIds.length) {
+      onChange({ pageIds: selectedPageIds });
+    }
+  }, [filters.pageIds.length, onChange, pagesQuery.isFetching, pagesQuery.isSuccess, selectedPageIds]);
+
   const today = reportDateInTimeZone(
     new Date(),
     filters.timeZone,
@@ -167,13 +185,13 @@ export function ReportFilterBar({
     <section aria-label="Report filters" className="report-filter-bar">
       <div className="report-filter-field report-filter-period">
         <label htmlFor="report-date-preset">Date range</label>
-        <select
+        <Select
           id="report-date-preset"
-          onChange={(event) => {
-            if (event.target.value === "custom") return;
+          onValueChange={(value) => {
+            if (value === "custom") return;
             onChange(
               periodForPreset(
-                event.target.value,
+                value,
                 filters.timeZone,
                 filters.businessDayStartHour,
               ),
@@ -181,11 +199,11 @@ export function ReportFilterBar({
           }}
           value={preset}
         >
-          <option value="today">Today</option>
-          <option value="7">7 days</option>
-          <option value="30">30 days</option>
-          <option value="custom">Custom range</option>
-        </select>
+          <SelectItem value="today">Today</SelectItem>
+          <SelectItem value="7">7 days</SelectItem>
+          <SelectItem value="30">30 days</SelectItem>
+          <SelectItem value="custom">Custom range</SelectItem>
+        </Select>
       </div>
       <div className="report-date-inputs">
         <div className="report-filter-field">
@@ -211,18 +229,18 @@ export function ReportFilterBar({
       </div>
       <div className="report-filter-field report-filter-timezone">
         <label htmlFor="report-time-zone">Reporting time zone</label>
-        <select
+        <Select
           id="report-time-zone"
-          onChange={(event) => onChange({ timeZone: event.target.value })}
+          onValueChange={(value) => onChange({ timeZone: value })}
           value={filters.timeZone}
         >
           {!TIME_ZONES.includes(filters.timeZone) && (
-            <option value={filters.timeZone}>{filters.timeZone}</option>
+            <SelectItem value={filters.timeZone}>{filters.timeZone}</SelectItem>
           )}
           {TIME_ZONES.map((timeZone) => (
-            <option key={timeZone} value={timeZone}>{timeZone}</option>
+            <SelectItem key={timeZone} value={timeZone}>{timeZone}</SelectItem>
           ))}
-        </select>
+        </Select>
       </div>
       <div className="report-filter-field report-filter-pages-field">
         <span>{pageLabel}</span>
@@ -230,42 +248,44 @@ export function ReportFilterBar({
           <span className="report-filter-loading">Loading Pages…</span>
         ) : pagesQuery.isError ? (
           <span className="report-filter-error">Page filters are unavailable.</span>
+        ) : pages.length === 0 ? (
+          <span className="report-filter-loading">No active Pages</span>
         ) : (
           <PageFilter
             onChange={(pageIds) => onChange({ pageIds })}
             pages={pages}
-            selectedIds={filters.pageIds}
+            selectedIds={selectedPageIds}
           />
         )}
       </div>
       {showBusinessDay && (
         <div className="report-filter-field">
           <label htmlFor="report-business-day">Business day starts</label>
-          <select
+          <Select
             id="report-business-day"
-            onChange={(event) =>
-              onChange({ businessDayStartHour: Number(event.target.value) as 0 | 21 })
+            onValueChange={(value) =>
+              onChange({ businessDayStartHour: Number(value) as 0 | 21 })
             }
             value={filters.businessDayStartHour ?? 0}
           >
-            <option value={0}>12:00 AM (midnight)</option>
-            <option value={21}>9:00 PM (legacy)</option>
-          </select>
+            <SelectItem value={0}>12:00 AM (midnight)</SelectItem>
+            <SelectItem value={21}>9:00 PM (legacy)</SelectItem>
+          </Select>
         </div>
       )}
       {showAgent && (
         <div className="report-filter-field">
           <label htmlFor="report-agent">Original agent</label>
-          <select
+          <Select
             id="report-agent"
-            onChange={(event) => onChange({ agentId: event.target.value || undefined })}
+            onValueChange={(value) => onChange({ agentId: value || undefined })}
             value={filters.agentId ?? ""}
           >
-            <option value="">All agents</option>
+            <SelectItem value="">All agents</SelectItem>
             {agents.map((agent) => (
-              <option key={agent.agentId} value={agent.agentId}>{agent.agentName}</option>
+              <SelectItem key={agent.agentId} value={agent.agentId}>{agent.agentName}</SelectItem>
             ))}
-          </select>
+          </Select>
         </div>
       )}
       <p className="report-filter-footnote">

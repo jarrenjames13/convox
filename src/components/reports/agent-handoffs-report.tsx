@@ -1,3 +1,4 @@
+import { ScrollArea } from "../ui/scroll-area";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Clock3 } from "lucide-react";
@@ -63,12 +64,12 @@ export function AgentHandoffsReport() {
           <Card className="report-panel">
             <ReportSectionHeading title="By original agent" description="Each completed timeout is counted once against the agent who owned it when the reply deadline began." />
             {data.byAgent.length === 0 ? <ReportEmpty title="No completed timeout handoffs" message="No automatic reply-timeout transfers match this Page and date selection." /> : (
-              <div className="report-table-scroll">
+              <ScrollArea className="report-table-scroll" orientation="horizontal" viewportProps={{ tabIndex: 0 }}>
                 <table className="report-table report-table--compact">
                   <thead><tr><th>Original agent</th><th>Completed handoffs</th><th>Filtered view</th></tr></thead>
                   <tbody>{data.byAgent.map((agent) => <tr key={agent.agentId}><th scope="row">{agent.agentName}</th><td>{formatCount(agent.count)}</td><td><button className="report-link-button" onClick={() => update({ agentId: agent.agentId })} type="button">Filter to agent <ArrowUpRight aria-hidden="true" size={14} /></button></td></tr>)}</tbody>
                 </table>
-              </div>
+              </ScrollArea>
             )}
           </Card>
 
@@ -81,7 +82,7 @@ export function AgentHandoffsReport() {
           <Card className="report-panel">
             <ReportSectionHeading title="Completed transfers" description="The saved threshold and timestamps remain attached to each handoff even if Page settings change later." />
             {data.items.length === 0 ? <ReportEmpty title="No completed transfers in this view" /> : (
-              <div className="report-table-scroll">
+              <ScrollArea className="report-table-scroll" orientation="horizontal" viewportProps={{ tabIndex: 0 }}>
                 <table className="report-table report-table--handoffs">
                   <thead><tr><th>Conversation</th><th>Page</th><th>Original agent</th><th>Replacement</th><th>Wait started</th><th>Deadline</th><th>Transferred</th><th>Threshold</th></tr></thead>
                   <tbody>{data.items.map((handoff) => <tr key={handoff.assignmentId}>
@@ -91,14 +92,14 @@ export function AgentHandoffsReport() {
                     <td>{formatDateTime(handoff.actualHandoffAt, data.period.timeZone)}</td><td>{handoff.thresholdHours} hr</td>
                   </tr>)}</tbody>
                 </table>
-              </div>
+              </ScrollArea>
             )}
           </Card>
 
           <Card className="report-panel report-overdue-panel">
             <ReportSectionHeading title="Overdue, awaiting replacement" description="These conversations missed their saved deadline but have not yet been transferred to an eligible replacement." />
             {data.overdueItems.length === 0 ? <p className="report-success-note"><Clock3 aria-hidden="true" size={16} /> No overdue conversations are waiting for a replacement.</p> : (
-              <div className="report-table-scroll">
+              <ScrollArea className="report-table-scroll" orientation="horizontal" viewportProps={{ tabIndex: 0 }}>
                 <table className="report-table report-table--handoffs">
                   <thead><tr><th>Conversation</th><th>Page</th><th>Current/original agent</th><th>Wait started</th><th>Deadline</th><th>Threshold</th></tr></thead>
                   <tbody>{data.overdueItems.map((item) => <tr key={item.conversationId}>
@@ -106,7 +107,7 @@ export function AgentHandoffsReport() {
                     <td>{item.pageName}</td><td>{item.originalAgentName}</td><td>{formatDateTime(item.replyWaitStartedAt, data.period.timeZone)}</td><td>{formatDateTime(item.replyDeadlineAt, data.period.timeZone)}</td><td>{item.thresholdHours} hr</td>
                   </tr>)}</tbody>
                 </table>
-              </div>
+              </ScrollArea>
             )}
           </Card>
         </>

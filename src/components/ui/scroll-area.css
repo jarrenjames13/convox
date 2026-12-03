@@ -1,0 +1,62 @@
+:where(.scroll-area) {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.scroll-area__viewport {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border-radius: inherit;
+  overscroll-behavior: contain;
+}
+
+.scroll-area__viewport:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* Vertical panels wrap within the viewport instead of sizing to their widest child. */
+.scroll-area[data-scroll-axis="vertical"] > .scroll-area__viewport > div {
+  display: block !important;
+}
+
+.scroll-area__bar {
+  z-index: 1;
+  display: flex;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--scrollbar-track);
+  background-clip: padding-box;
+  touch-action: none;
+  user-select: none;
+}
+
+.scroll-area__bar[data-orientation="vertical"] {
+  width: 0.75rem;
+}
+
+.scroll-area__bar[data-orientation="horizontal"] {
+  height: 0.75rem;
+  flex-direction: column;
+}
+
+.scroll-area__thumb {
+  position: relative;
+  flex: 1;
+  border-radius: inherit;
+  background: var(--scrollbar-thumb);
+}
+
+.scroll-area__bar:hover .scroll-area__thumb,
+.scroll-area__thumb:active {
+  background: var(--scrollbar-thumb-hover);
+}
+
+.scroll-area__corner {
+  background: var(--scrollbar-track);
+}

@@ -1,3 +1,4 @@
+import { ScrollArea } from "../ui/scroll-area";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card } from "../ui/card";
@@ -112,19 +113,19 @@ export function PageTelemetryReport() {
           <Card className="report-panel">
             <ReportSectionHeading title="Page category totals" description="Central Pages, Big 5 Campuses, Local Campus Pages, and any other configured categories." />
             {data.categoryTotals.length === 0 ? <ReportEmpty title="No Page categories" /> : (
-              <div className="report-table-scroll">
+              <ScrollArea className="report-table-scroll" orientation="horizontal" viewportProps={{ tabIndex: 0 }}>
                 <table className="report-table">
                   <thead><tr><th>Category</th><th>Customers</th><th>Inbound</th><th>Human replies</th><th>Response rate</th></tr></thead>
                   <tbody>{data.categoryTotals.map((category) => <tr key={category.category}><th scope="row">{category.category}</th><td>{formatCount(category.customers)}</td><td>{formatCount(category.inboundMessages)}</td><td>{formatCount(category.humanReplies)}</td><td>{formatPercent(category.responseRate)}</td></tr>)}</tbody>
                 </table>
-              </div>
+              </ScrollArea>
             )}
           </Card>
 
           <Card className="report-panel">
             <ReportSectionHeading title="Page detail" description="Page totals, response samples, current waiting work, and sync status." />
             {data.items.length === 0 ? <ReportEmpty title="No Pages in this selection" /> : (
-              <div className="report-table-scroll">
+              <ScrollArea className="report-table-scroll" orientation="horizontal" viewportProps={{ tabIndex: 0 }}>
                 <table className="report-table report-table--telemetry">
                   <thead><tr><th>Page</th><th>Category</th><th>Customer conversations</th><th>Inbound</th><th>Human replies</th><th>Unknown Page replies</th><th>Response rate</th><th>Typical response avg / median / P90 / max</th><th>First response avg / median / P90 / max</th><th>SLA &lt;5 / 15 / 60 min</th><th>Waiting</th><th>Health</th><th>History</th></tr></thead>
                   <tbody>{data.items.map((page) => <tr key={page.pageId}>
@@ -137,7 +138,7 @@ export function PageTelemetryReport() {
                     <td>{page.historyComplete ? <span className="report-history-complete">Complete</span> : <span className="report-history-incomplete">Incomplete</span>}</td>
                   </tr>)}</tbody>
                 </table>
-              </div>
+              </ScrollArea>
             )}
           </Card>
         </>

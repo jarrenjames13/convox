@@ -1,3 +1,4 @@
+import { Select, SelectItem } from "./ui/select";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -120,7 +121,7 @@ function isManuallyVerified(release: MobileRelease) {
   return release.verificationState === "VERIFIED_MANUAL";
 }
 
-function ReleaseCard({ release }: { release: MobileRelease }) {
+function ReleaseCard({ release, preview }: { release: MobileRelease; preview: boolean }) {
   return (
     <article className="mobile-release-card">
       <div className="mobile-release-card__topline">
@@ -141,7 +142,12 @@ function ReleaseCard({ release }: { release: MobileRelease }) {
         <div><dt>SHA-256</dt><dd><code>{release.sha256}</code></dd></div>
         <div><dt>Signing certificate SHA-256</dt><dd><code>{release.signingCertificateSha256}</code></dd></div>
       </dl>
-      {release.downloadPath ? (
+      {preview ? (
+        <Button className="mobile-release-download" disabled>
+          <ArrowDownToLine aria-hidden="true" size={16} />
+          Download for Android
+        </Button>
+      ) : release.downloadPath ? (
         <a
           className="button button--default button--default-size mobile-release-download"
           href={resolveDownloadHref(release.downloadPath)}
@@ -162,7 +168,7 @@ function ReleaseCard({ release }: { release: MobileRelease }) {
 }
 
 export function MobileReleasesPage() {
-  const { user, isDemo } = useDemoSession();
+  const { user, isDemo, demoRoleControls } = useDemoSession();
   const isSuperAdmin = user?.role === "SUPER_ADMIN" && !isDemo;
   const queryClient = useQueryClient();
   const [channel, setChannel] = useState<MobileChannel>("production");
@@ -376,13 +382,13 @@ export function MobileReleasesPage() {
           <div className="mobile-release-toolbar">
             <label className="form-field" htmlFor="mobile-release-channel">
               <span>Distribution channel</span>
-              <select
+              <Select
                 id="mobile-release-channel"
-                onChange={(event) => setChannel(event.target.value as MobileChannel)}
+                onValueChange={(value) => setChannel(value as MobileChannel)}
                 value={channel}
               >
-                {CHANNELS.map((item) => <option key={item} value={item}>{item === "production" ? "Production" : "Preview"}</option>)}
-              </select>
+                {CHANNELS.map((item) => <SelectItem key={item} value={item}>{item === "production" ? "Production" : "Preview"}</SelectItem>)}
+              </Select>
             </label>
             <div className="mobile-release-toolbar__platform">
               <Smartphone aria-hidden="true" size={19} />
@@ -446,9 +452,9 @@ export function MobileReleasesPage() {
                   <div className="mobile-release-form-grid">
                     <label className="form-field" htmlFor="release-channel">
                       <span>Channel</span>
-                      <select id="release-channel" onChange={(event) => setDraft((state) => ({ ...state, channel: event.target.value as MobileChannel }))} value={draft.channel}>
-                        {CHANNELS.map((item) => <option key={item} value={item}>{item === "production" ? "Production" : "Preview"}</option>)}
-                      </select>
+                      <Select id="release-channel" onValueChange={(value) => setDraft((state) => ({ ...state, channel: value as MobileChannel }))} value={draft.channel}>
+                        {CHANNELS.map((item) => <SelectItem key={item} value={item}>{item === "production" ? "Production" : "Preview"}</SelectItem>)}
+                      </Select>
                     </label>
                     <label className="form-field" htmlFor="release-version">
                       <span>Version</span>
@@ -650,7 +656,7 @@ export function MobileReleasesPage() {
               </Card>
             ) : (
               <div className="mobile-release-list">
-                {releases.map((release) => <ReleaseCard key={release.id} release={release} />)}
+                {releases.map((release) => <ReleaseCard key={release.id} preview={demoRoleControls} release={release} />)}
               </div>
             )}
           </section>

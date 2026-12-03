@@ -102,10 +102,13 @@
   min-width: 0;
   min-height: 2.35rem;
   border: 0;
-  outline: 0;
   background: transparent;
   color: var(--text);
   font-size: 0.8rem;
+}
+
+.agent-page-picker__search input:focus-visible {
+  outline: none;
 }
 
 .agent-page-picker__search input::placeholder {
@@ -135,8 +138,6 @@
 
 .agent-page-picker__list-scroll {
   min-height: 4rem;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .agent-page-picker__list {

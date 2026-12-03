@@ -10,3 +10,10 @@ export function getAuditLogs(filters: AuditLogFilters = {}) {
   const suffix = query.size ? `?${query.toString()}` : "";
   return apiRequest<AuditLogListResponse>(`/audit-logs${suffix}`);
 }
+
+export function getReplyClassificationReport() {
+  return apiRequest<{ items: Array<{
+    code: string; reviewed: number; overrides: number;
+    precision: number | null; recall: number | null; flagged: boolean;
+  }> }>("/audit-logs/reply-classification");
+}

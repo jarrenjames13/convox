@@ -1,6 +1,6 @@
-export interface PageQuickReplyDto {
+export interface QuickReplyDto {
   id: string;
-  pageId: string;
+  pageId: string | null;
   title: string;
   content: string;
   isEnabled: boolean;
@@ -8,16 +8,16 @@ export interface PageQuickReplyDto {
   updatedAt: string;
 }
 
-export interface PageQuickReplyListDto {
-  items: PageQuickReplyDto[];
+export interface QuickReplyListDto {
+  items: QuickReplyDto[];
 }
 
-export interface CreatePageQuickReplyDto {
+export interface CreateQuickReplyDto {
   title: string;
   content: string;
 }
 
-export interface UpdatePageQuickReplyDto {
+export interface UpdateQuickReplyDto {
   title?: string;
   content?: string;
   isEnabled?: boolean;

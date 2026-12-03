@@ -3,7 +3,8 @@
 .report-filter-bar { position: relative; display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; border: 1px solid var(--border); border-radius: 0.9rem; background: var(--surface-raised); box-shadow: var(--shadow-card); padding: 0.85rem; }
 .report-filter-field { display: grid; min-width: 9rem; gap: 0.35rem; }
 .report-filter-field > label, .report-filter-field > span { color: var(--text-muted); font-size: 0.68rem; font-weight: 700; }
-.report-filter-field select, .report-filter-field input { width: 100%; min-height: 2.35rem; border: 1px solid var(--border); border-radius: 0.55rem; background: var(--surface-raised); color: var(--text); padding: 0.4rem 0.55rem; font-size: 0.78rem; }
+.report-filter-field .select-trigger { min-height: 2.35rem; font-size: 0.78rem; }
+.report-filter-field input { width: 100%; min-height: 2.35rem; border: 1px solid var(--border); border-radius: 0.55rem; background: var(--surface-raised); color: var(--text); padding: 0.4rem 0.55rem; font-size: 0.78rem; }
 .report-filter-period { min-width: 8.5rem; }
 .report-filter-timezone { min-width: 12rem; }
 .report-filter-pages-field { min-width: 13rem; }
@@ -22,7 +23,8 @@
 .report-page-filter-actions button, .report-filter-active button { border: 0; background: transparent; color: var(--identity); padding: 0.2rem; font-size: 0.72rem; font-weight: 680; cursor: pointer; }
 .report-page-filter-search { display: flex; min-height: 2.15rem; align-items: center; gap: 0.4rem; border: 1px solid var(--border); border-radius: 0.5rem; color: var(--text-muted); padding: 0 0.55rem; }
 .report-page-filter-search input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 0.76rem; }
-.report-page-filter-list { display: grid; max-height: 13rem; gap: 0.12rem; overflow-y: auto; }
+.report-page-filter-list { max-height: 13rem; }
+.report-page-filter-list .scroll-area__viewport > div { display: grid !important; gap: 0.12rem; }
 .report-page-filter-option { display: flex; min-height: 2.25rem; align-items: center; gap: 0.55rem; border-radius: 0.45rem; padding: 0 0.4rem; color: var(--text); font-size: 0.78rem; cursor: pointer; }
 .report-page-filter-option:hover { background: var(--surface-hover); }
 .report-page-filter-option input { width: 1rem; height: 1rem; accent-color: var(--identity); }
@@ -82,7 +84,8 @@
 .report-range-track, .report-sla-track { height: 0.42rem; overflow: hidden; border-radius: 999px; background: var(--surface-subtle); }
 .report-range-track span, .report-sla-track span { display: block; height: 100%; border-radius: inherit; background: var(--identity); transition: width 180ms ease; }
 .report-inline-search input { width: min(14rem, 40vw); min-height: 2.25rem; border: 1px solid var(--border); border-radius: 0.55rem; background: var(--surface-raised); color: var(--text); padding: 0.4rem 0.65rem; font-size: 0.75rem; }
-.report-table-scroll { width: 100%; overflow-x: auto; }
+.report-table-scroll { width: 100%; }
+.report-table-scroll .scroll-area__viewport > div { padding-bottom: 0.65rem; }
 .report-table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
 .report-table th, .report-table td { min-height: 2.75rem; border-bottom: 1px solid var(--border); padding: 0.65rem 0.7rem; color: var(--text-muted); font-size: 0.7rem; vertical-align: middle; }
 .report-table thead th { color: var(--text-subtle); font-size: 0.65rem; font-weight: 710; }
@@ -116,7 +119,7 @@
 .report-sla-tile > span:nth-of-type(2) { color: var(--text-subtle); font-size: 0.65rem; }
 .report-sla-track { margin-top: 0.15rem; }
 .report-state, .report-empty-state { display: flex; min-height: 7rem; align-items: center; justify-content: center; gap: 0.75rem; color: var(--text-muted); padding: 1.25rem; }
-.report-state--error { justify-content: flex-start; border-color: color-mix(in srgb, var(--danger) 30%, var(--border)); color: var(--danger); }
+.report-state--error { justify-content: flex-start; border-color: var(--danger-border, color-mix(in srgb, var(--danger) 30%, var(--border))); color: var(--danger); }
 .report-state--error strong { color: var(--danger); font-size: 0.8rem; }
 .report-state--error p { margin: 0.2rem 0 0; color: var(--text-muted); font-size: 0.72rem; }
 .report-empty-state { display: grid; justify-items: center; gap: 0.35rem; min-height: 9rem; text-align: center; }

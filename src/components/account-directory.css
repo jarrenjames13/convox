@@ -1,0 +1,11 @@
+.account-directory { padding: 1.25rem; }
+.account-directory header h2 { margin: 0; font-size: 1.05rem; }
+.account-directory header p { margin: 0.35rem 0 1rem; color: var(--text-muted); }
+.account-directory-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.account-directory-row { min-width: 0; padding: 0.85rem 0; border-top: 1px solid var(--border); }
+.account-directory-summary, .account-directory-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; }
+.account-directory-summary { justify-content: space-between; overflow-wrap: anywhere; }
+.account-directory-muted { color: var(--text-muted); font-size: 0.8rem; }
+.account-directory-editor { display: grid; gap: 1rem; margin-top: 0.85rem; border-radius: 0.75rem; background: var(--surface-subtle); padding: 0.85rem; }
+.account-directory-editor form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 0.65rem; }
+@media (max-width: 520px) { .account-directory-editor form { grid-template-columns: 1fr; } }

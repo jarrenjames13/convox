@@ -26,7 +26,7 @@ test('signed-in agent preserves a draft and stores one real PostgreSQL reply', a
 
   await page.goto('/login');
   await page.getByLabel('Username or email').fill(AGENT_USERNAME);
-  await page.getByLabel('Password').fill(AGENT_PASSWORD);
+  await page.getByLabel('Password', { exact: true }).fill(AGENT_PASSWORD);
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
 
   await expect(page).toHaveURL(/\/inbox(?:\/[^/]+)?$/);
@@ -39,7 +39,7 @@ test('signed-in agent preserves a draft and stores one real PostgreSQL reply', a
   await assignedConversation.getByRole('button').click();
   await expect(page).toHaveURL(new RegExp(`/inbox/${initial.conversationId}$`));
 
-  await expect(page.getByText(`Replying as ${PAGE_NAME}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`via ${PAGE_NAME}`, { exact: true })).toBeVisible();
   const history = page.getByRole('region', { name: 'Conversation message history' });
   await expect(history.getByText(initial.inboundText, { exact: true })).toBeVisible();
 
@@ -49,7 +49,7 @@ test('signed-in agent preserves a draft and stores one real PostgreSQL reply', a
   await page.reload();
 
   await expect(page.getByRole('heading', { name: initial.contactName })).toBeVisible();
-  await expect(page.getByText(`Replying as ${PAGE_NAME}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`via ${PAGE_NAME}`, { exact: true })).toBeVisible();
   await expect(page.getByLabel('Reply message')).toHaveValue(draft);
 
   const reply = `PostgreSQL browser acceptance reply ${new Date().toISOString()}`;

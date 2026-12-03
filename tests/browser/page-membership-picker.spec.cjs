@@ -88,7 +88,7 @@ async function installApiMocks(page) {
 async function signIn(page) {
   await page.goto('/login');
   await page.getByLabel('Username or email').fill(agent.username);
-  await page.getByLabel('Password').fill('synthetic-password');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page).toHaveURL(/\/inbox$/);
 }
@@ -104,10 +104,22 @@ test('agent selects filtered Pages, multiple Pages, and all assigned Pages', asy
   const alpha = picker.getByRole('checkbox', { name: 'Select Page Alpha; 1 unread conversations' });
   const beta = picker.getByRole('checkbox', { name: 'Select Page Beta; 2 unread conversations' });
   const gamma = picker.getByRole('checkbox', { name: 'Select Page Gamma; 3 unread conversations' });
+  const search = picker.getByRole('searchbox', { name: 'Search assigned Pages' });
+  const searchFrame = picker.locator('.agent-page-picker__search');
+  const pageOptions = picker.getByRole('group', { name: 'Assigned Pages' });
+
+  await expect(search).toBeFocused();
+  await expect(search).toHaveCSS('border-top-width', '0px');
+  await expect(search).toHaveCSS('outline-style', 'none');
+  await expect(searchFrame).toHaveCSS('outline-style', 'solid');
+  await expect(alpha).toHaveCSS('width', '16px');
+  expect(await pageOptions.evaluate((list) => list.scrollWidth)).toBe(
+    await pageOptions.evaluate((list) => list.clientWidth),
+  );
 
   await alpha.uncheck();
   await gamma.uncheck();
-  await picker.getByRole('searchbox', { name: 'Search assigned Pages' }).fill('Gamma');
+  await search.fill('Gamma');
   await expect(gamma).toBeVisible();
   await picker.getByRole('button', { name: 'Select all Pages shown in this list' }).click();
   await expect(picker.getByText('2 Pages selected')).toBeVisible();

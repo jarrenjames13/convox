@@ -1,3 +1,6 @@
+import { RoutingAvailability } from "./routing-availability";
+import { ScrollArea } from "./ui/scroll-area";
+import { Select, SelectItem } from "./ui/select";
 import {
   Activity,
   ArrowLeftRight,
@@ -12,6 +15,7 @@ import {
   Smartphone,
   Sun,
   Users,
+  UserCog,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -43,6 +47,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Workspace",
     items: [
       { label: "My Inbox", to: "/inbox", icon: Inbox },
+      { label: "Quick replies", to: "/settings/quick-replies", icon: ClipboardList },
       { label: "Mobile app", to: "/mobile-app", icon: Smartphone },
     ],
   },
@@ -78,18 +83,13 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "Administration",
     items: [
+      { label: "User management", to: "/users", icon: UserCog, roles: ADMIN_ROLES },
       { label: "Team & Routing", to: "/team", icon: Users, roles: ADMIN_ROLES },
       {
         label: "Facebook Pages",
         to: "/settings/pages",
         icon: Settings,
         roles: ["SUPER_ADMIN"],
-      },
-      {
-        label: "Quick replies",
-        to: "/settings/quick-replies",
-        icon: ClipboardList,
-        roles: ADMIN_ROLES,
       },
     ],
   },
@@ -129,7 +129,7 @@ function roleCanSee(item: NavItem, role: UserRole) {
 }
 
 export function AppShell() {
-  const { user, demoRoleControls, isDemo, setDemoRole } = useDemoSession();
+  const { user, demoRoleControls, isDemo, setDemoRole, exitPreview } = useDemoSession();
   const sidebarCollapsed = useUiPreferences((state) => state.sidebarCollapsed);
   const toggleSidebar = useUiPreferences((state) => state.toggleSidebar);
   const location = useLocation();
@@ -243,10 +243,21 @@ export function AppShell() {
     setMobileOpen(false);
   }
 
+  const brandExpandsSidebar = sidebarCollapsed && !mobileViewport;
+
   return (
     <div
-      className={`app-layout${sidebarCollapsed ? " sidebar-collapsed" : ""}${isInboxRoute ? " app-layout--inbox" : ""}`}
+      className={`app-layout${sidebarCollapsed ? " sidebar-collapsed" : ""}${isInboxRoute ? " app-layout--inbox" : ""}${isDemo ? " app-layout--preview" : ""}`}
     >
+      {isDemo && (
+        <section aria-label="Preview mode" className="preview-banner">
+          <p><strong>Demo</strong><span>Sample data</span></p>
+          <div className="preview-banner-actions">
+            <Link className="button button--outline button--small" to="/">Exit preview</Link>
+            <Link className="button button--default button--small" onClick={exitPreview} to="/login">Sign in</Link>
+          </div>
+        </section>
+      )}
       {mobileOpen && (
         <button
           aria-label="Close navigation menu"
@@ -269,25 +280,28 @@ export function AppShell() {
         <div className="sidebar-brand-row">
           <Link
             aria-label={
-              sidebarCollapsed && !mobileViewport
-                ? "Convox home and expand sidebar"
+              brandExpandsSidebar
+                ? isDemo ? "Expand sidebar" : "Convox home and expand sidebar"
                 : "Convox home"
             }
             className="brand"
-            onClick={() => {
+            onClick={(event) => {
               closeMobileNavigation();
-              if (sidebarCollapsed && !mobileViewport) toggleSidebar();
+              if (brandExpandsSidebar) {
+                if (isDemo) event.preventDefault();
+                toggleSidebar();
+              }
             }}
-            to="/inbox"
+            to={isDemo ? (brandExpandsSidebar ? location : "/") : "/inbox"}
           >
             <span className="brand-mark" aria-hidden="true">
-              <span className="brand-mark-letter">C</span>
+              <span className="brand-mark-image" />
               <span className="brand-hover-icon">
                 <PanelLeftOpen size={17} strokeWidth={1.9} />
               </span>
             </span>
-            <span className="brand-word">convox</span>
-            {sidebarCollapsed && !mobileViewport && (
+            <span className="brand-word">convo<span className="brand-accent">x</span></span>
+            {brandExpandsSidebar && (
               <span aria-hidden="true" className="sidebar-control-tooltip">
                 Expand sidebar
                 <kbd>{SIDEBAR_SHORTCUT_LABEL}</kbd>
@@ -320,46 +334,48 @@ export function AppShell() {
           </Button>
         </div>
 
-        <nav aria-label="Workspace destinations" className="sidebar-navigation">
-          {visibleGroups.map((group) => (
-            <section
-              aria-label={group.label}
-              className="nav-group"
-              key={group.label}
-            >
-              <h2 className="nav-group-label">{group.label}</h2>
-              <ul>
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <li key={item.to}>
-                      <NavLink
-                        aria-label={item.label}
-                        className={({ isActive }) =>
-                          `nav-link${isActive ? " is-active" : ""}`
-                        }
-                        onClick={closeMobileNavigation}
-                        title={sidebarCollapsed ? item.label : undefined}
-                        to={item.to}
-                      >
-                        <Icon aria-hidden="true" size={18} strokeWidth={1.9} />
-                        <span className="nav-link-label">{item.label}</span>
-                      </NavLink>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))}
-        </nav>
+        <ScrollArea className="sidebar-navigation">
+          <nav aria-label="Workspace destinations">
+            {visibleGroups.map((group) => (
+              <section
+                aria-label={group.label}
+                className="nav-group"
+                key={group.label}
+              >
+                <h2 className="nav-group-label">{group.label}</h2>
+                <ul>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <li key={item.to}>
+                        <NavLink
+                          aria-label={item.label}
+                          className={({ isActive }) =>
+                            `nav-link${isActive ? " is-active" : ""}`
+                          }
+                          onClick={closeMobileNavigation}
+                          title={sidebarCollapsed ? item.label : undefined}
+                          to={item.to}
+                        >
+                          <Icon aria-hidden="true" size={18} strokeWidth={1.9} />
+                          <span className="nav-link-label">{item.label}</span>
+                        </NavLink>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </nav>
+        </ScrollArea>
 
         <div className="sidebar-footer">
-          <div className="connection-status">
-            <span className="connection-dot" aria-hidden="true" />
-            <span className="nav-link-label">
-              {isDemo ? "Demo preview · no live data" : "Authenticated session"}
-            </span>
-          </div>
+          {!isDemo && (
+            <div className="connection-status">
+              <span className="connection-dot" aria-hidden="true" />
+              <span className="nav-link-label">Authenticated session</span>
+            </div>
+          )}
           <SidebarAccountMenu onCloseMobileNavigation={closeMobileNavigation} />
         </div>
       </aside>
@@ -397,21 +413,22 @@ export function AppShell() {
             {demoRoleControls && user && (
               <label className="demo-role-control">
                 <span>Preview role</span>
-                <select
+                <Select
                   aria-label="Preview the app as a role"
-                  onChange={(event) =>
-                    setDemoRole(event.target.value as UserRole)
+                  onValueChange={(value) =>
+                    setDemoRole(value as UserRole)
                   }
                   value={user.role}
                 >
                   {ROLE_OPTIONS.map((role) => (
-                    <option key={role} value={role}>
+                    <SelectItem key={role} value={role}>
                       {ROLE_LABELS[role]}
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
+            {user?.role === "AGENT" && <RoutingAvailability key={user.id} />}
             <ThemeToggle />
           </div>
         </header>

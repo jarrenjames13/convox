@@ -92,7 +92,7 @@ function popupFeatures() {
 export function useFacebookAuthFlow() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { startSession } = useSession();
+  const { startSession, demoRoleControls } = useSession();
   const activePopup = useRef<ActivePopup | null>(null);
   const pendingIntentRef = useRef<FacebookAuthIntent | null>(null);
   const [pendingIntent, setPendingIntent] = useState<FacebookAuthIntent | null>(null);
@@ -115,6 +115,10 @@ export function useFacebookAuthFlow() {
     setError("");
     setNotice("");
     if (pendingIntentRef.current) return;
+    if (intent === "link" && demoRoleControls) {
+      setError("Facebook linking is unavailable in the sample workspace.");
+      return;
+    }
 
     // Open synchronously from the click handler so popup blockers do not reject it.
     const popup = window.open("about:blank", `convox-facebook-${intent}`, popupFeatures());
@@ -144,7 +148,7 @@ export function useFacebookAuthFlow() {
       finish();
       setError(genericError[intent]);
     }
-  }, [finish]);
+  }, [demoRoleControls, finish]);
 
   useEffect(() => {
     function handleMessage(event: MessageEvent<unknown>) {

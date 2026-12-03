@@ -160,25 +160,30 @@ async function installApi(context) {
   return calls;
 }
 
-test('agent inserts a Page-scoped quick reply while server eligibility keeps sending disabled', async ({ page, context }) => {
+test('agent inserts a shared quick reply while server eligibility keeps sending disabled', async ({ page, context }) => {
   const calls = await installApi(context);
   await context.route('**/socket.io/**', (route) => route.abort());
   await page.goto('/login');
   await page.getByLabel('Username or email').fill(agent.username);
-  await page.getByLabel('Password').fill('synthetic-password');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page).toHaveURL(/\/inbox$/);
 
   await page.goto(`/inbox/${CONVERSATION_ID}`);
   await expect(page.getByRole('heading', { name: 'Quick Reply Customer' })).toBeVisible();
-  await expect(page.getByText('Replying as Convox Support')).toBeVisible();
+  await expect(page.getByText('via Convox Support')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Insert a saved reply' }).click();
-  const savedReplies = page.getByRole('group', { name: 'Saved quick replies' });
+  const draft = page.getByLabel('Reply message');
+  await draft.press('/');
+  const savedReplies = page.getByRole('dialog', { name: 'Saved quick replies' });
+  const search = savedReplies.getByRole('searchbox');
+  await expect(search).toBeFocused();
+  await search.fill('Greeting');
   await expect(savedReplies.getByText('Greeting', { exact: true })).toBeVisible();
-  await savedReplies.getByRole('button', { name: /Greeting/ }).click();
+  await search.press('Enter');
 
-  await expect(page.getByLabel('Reply message')).toHaveValue(
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue(
     'Thanks for contacting Convox Support.',
   );
   await expect(page.getByText('The Messenger reply window has expired.')).toBeVisible();

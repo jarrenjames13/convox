@@ -140,7 +140,7 @@ test('Super Admin creates, manually verifies, publishes, and rolls back an Andro
   const api = await installApiMocks(page);
   await page.goto('/login');
   await page.getByLabel('Username or email').fill('mobile-admin');
-  await page.getByLabel('Password').fill('synthetic-password');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page).toHaveURL(/\/inbox$/);
   await page.goto('/mobile-app');

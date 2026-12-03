@@ -1,25 +1,47 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import type { UserRole } from "../types/api";
 import type { AuthIdentityResponseDto, AuthTokenResponseDto } from "../types/api";
 import {
+  ApiError,
   clearAccessToken,
   refreshAuthSession,
+  registerSessionRefresh,
   revokeRefreshToken,
   setAccessToken,
+  setPreviewApiEnabled,
 } from "./api";
 import { DemoSessionContext } from "./session-context";
 import type { DemoSessionContextValue, DemoUser } from "./session-context";
 
 const REFRESH_TOKEN_STORAGE_KEY = "convox.refresh-token";
-let refreshInFlight:
-  | { token: string; promise: ReturnType<typeof refreshAuthSession> }
-  | undefined;
+const PREVIEW_STORAGE_KEY = "convox.preview";
+
+function readPreview(): UserRole | null {
+  try {
+    const saved = window.sessionStorage.getItem(PREVIEW_STORAGE_KEY);
+    if (saved === "ADMIN" || saved === "AGENT") return saved;
+    return saved === "SUPER_ADMIN" || saved === "1" ? "SUPER_ADMIN" : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistPreview(role: UserRole | null) {
+  try {
+    if (role) window.sessionStorage.setItem(PREVIEW_STORAGE_KEY, role);
+    else window.sessionStorage.removeItem(PREVIEW_STORAGE_KEY);
+  } catch {
+    // Keep the opt-in in memory when browser storage is unavailable.
+  }
+}
 
 function readStoredRefreshToken(): string | null {
   try {
@@ -36,15 +58,6 @@ function writeStoredRefreshToken(token: string | null) {
   } catch {
     // The in-memory session remains usable when browser storage is unavailable.
   }
-}
-
-function restoreSession(token: string) {
-  if (refreshInFlight?.token === token) return refreshInFlight.promise;
-  const promise = refreshAuthSession(token).finally(() => {
-    if (refreshInFlight?.promise === promise) refreshInFlight = undefined;
-  });
-  refreshInFlight = { token, promise };
-  return promise;
 }
 
 const DEMO_USERS: Record<UserRole, AuthIdentityResponseDto> = {
@@ -73,7 +86,7 @@ const DEMO_USERS: Record<UserRole, AuthIdentityResponseDto> = {
     mustChangePassword: false,
   },
   AGENT: {
-    id: "demo-agent",
+    id: "40000000-0000-4000-8000-000000000001",
     username: "demo.agent",
     email: "taylor@example.invalid",
     firstName: "Taylor",
@@ -87,65 +100,114 @@ const DEMO_USERS: Record<UserRole, AuthIdentityResponseDto> = {
 };
 
 export function DemoSessionProvider({ children }: { children: ReactNode }) {
-  const [role, setRole] = useState<UserRole | null>(() =>
-    import.meta.env.DEV ? "SUPER_ADMIN" : null,
-  );
+  const [role, setRole] = useState<UserRole | null>(readPreview);
   const [authSession, setAuthSession] = useState<AuthTokenResponseDto | null>(null);
+  const refreshToken = useRef(readStoredRefreshToken());
+  const refreshInFlight = useRef<{ token: string; promise: Promise<void> } | null>(null);
   const [isRestoringSession, setIsRestoringSession] = useState(
-    () => readStoredRefreshToken() !== null,
+    () => refreshToken.current !== null,
   );
 
-  const startSession = useCallback((session: AuthTokenResponseDto) => {
+  const exitPreview = useCallback(() => {
+    persistPreview(null);
+    setRole(null);
+  }, []);
+
+  const enterPreview = useCallback(() => {
+    persistPreview("SUPER_ADMIN");
+    setRole("SUPER_ADMIN");
+  }, []);
+
+  const applySession = useCallback((session: AuthTokenResponseDto) => {
     setAccessToken(session.accessToken);
+    refreshToken.current = session.refreshToken;
     writeStoredRefreshToken(session.refreshToken);
+    exitPreview();
     setAuthSession(session);
+  }, [exitPreview]);
+
+  const startSession = useCallback((session: AuthTokenResponseDto) => {
+    clearAccessToken();
+    applySession(session);
+  }, [applySession]);
+
+  const updateSessionUser = useCallback((user: DemoUser) => {
+    setAuthSession((session) =>
+      session?.user.id === user.id ? { ...session, user } : session,
+    );
   }, []);
 
   const clearSession = useCallback(() => {
     clearAccessToken();
+    refreshToken.current = null;
     writeStoredRefreshToken(null);
     setAuthSession(null);
   }, []);
 
-  useEffect(() => {
-    const refreshToken = readStoredRefreshToken();
-    if (!refreshToken) {
-      setIsRestoringSession(false);
-      return;
-    }
+  const refresh = useCallback((): Promise<void> => {
+    const token = refreshToken.current;
+    if (!token) return Promise.resolve();
+    if (refreshInFlight.current?.token === token) return refreshInFlight.current.promise;
 
-    let active = true;
-    void restoreSession(refreshToken)
+    const promise = refreshAuthSession(token)
       .then((session) => {
-        if (active) startSession(session);
+        if (refreshToken.current === token) applySession(session);
       })
-      .catch(() => {
-        writeStoredRefreshToken(null);
+      .catch((error: unknown) => {
+        if (refreshToken.current === token && error instanceof ApiError && error.status === 401) {
+          clearSession();
+        }
+        throw error;
       })
       .finally(() => {
-        if (active) setIsRestoringSession(false);
+        if (refreshInFlight.current?.promise === promise) refreshInFlight.current = null;
       });
+    refreshInFlight.current = { token, promise };
+    return promise;
+  }, [applySession, clearSession]);
+
+  useEffect(() => registerSessionRefresh(refresh), [refresh]);
+
+  useEffect(() => {
+    let active = true;
+    void refresh().catch(() => undefined).finally(() => {
+      if (active) setIsRestoringSession(false);
+    });
+    return () => { active = false; };
+  }, [refresh]);
+
+  const currentRefreshToken = authSession?.refreshToken;
+  const currentTokenLifetime = authSession?.expiresIn;
+  useEffect(() => {
+    if (!currentRefreshToken || !currentTokenLifetime || currentTokenLifetime <= 0) return;
+    let active = true;
+    const lifetime = currentTokenLifetime * 1000;
+    const earlyRefresh = Math.min(lifetime * 0.1, 30_000);
+    let timer = window.setTimeout(renew, lifetime - earlyRefresh);
+
+    function renew() {
+      void refresh().catch(() => {
+        if (active && refreshToken.current === currentRefreshToken) {
+          timer = window.setTimeout(renew, 15_000);
+        }
+      });
+    }
 
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
-  }, [startSession]);
+  }, [currentRefreshToken, currentTokenLifetime, refresh]);
 
   const signOut = useCallback(async () => {
-    try {
-      if (authSession?.refreshToken) {
-        await revokeRefreshToken(authSession.refreshToken);
-      }
-    } finally {
-      clearSession();
-    }
-  }, [authSession, clearSession]);
+    const token = refreshToken.current;
+    clearSession();
+    exitPreview();
+    if (token) await revokeRefreshToken(token);
+  }, [clearSession, exitPreview]);
 
-  const isDemo =
-    !authSession &&
-    !isRestoringSession &&
-    import.meta.env.DEV &&
-    role !== null;
+  const isDemo = !authSession && !isRestoringSession && role !== null;
+  useLayoutEffect(() => setPreviewApiEnabled(isDemo), [isDemo]);
   const user: DemoUser | null = authSession?.user ?? (isDemo && role ? DEMO_USERS[role] : null);
 
   const value = useMemo<DemoSessionContextValue>(
@@ -156,20 +218,28 @@ export function DemoSessionProvider({ children }: { children: ReactNode }) {
       authSession,
       needsOnboarding: Boolean(user && !isDemo && user.mustChangePassword),
       demoRoleControls: isDemo,
+      enterPreview,
+      exitPreview,
       setDemoRole: (nextRole) => {
-        if (isDemo) setRole(nextRole);
+        if (!isDemo) return;
+        persistPreview(nextRole);
+        setRole(nextRole);
       },
       startSession,
+      updateSessionUser,
       clearSession,
       signOut,
     }),
     [
       authSession,
       clearSession,
+      enterPreview,
+      exitPreview,
       isDemo,
       isRestoringSession,
       signOut,
       startSession,
+      updateSessionUser,
       user,
     ],
   );

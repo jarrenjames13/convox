@@ -1,6 +1,7 @@
+import { ScrollArea } from "./ui/scroll-area";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ExternalLink, LogOut, Unlink, UserRound } from "lucide-react";
+import { ChevronDown, ExternalLink, Facebook, LogOut, Unlink, UserRound } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { getFacebookLinkStatus, unlinkFacebook } from "../lib/api";
 import { useFacebookAuthFlow } from "../lib/facebook-auth";
@@ -25,9 +26,9 @@ export function SidebarAccountMenu({
   const [unlinkError, setUnlinkError] = useState("");
   const [unlinkNotice, setUnlinkNotice] = useState("");
   const linkStatus = useQuery({
-    queryKey: ["facebook-link-status"],
+    queryKey: isDemo ? ["facebook-link-status", "preview"] : ["facebook-link-status"],
     queryFn: getFacebookLinkStatus,
-    enabled: Boolean(user) && !isDemo && open,
+    enabled: Boolean(user) && open,
     refetchOnWindowFocus: true,
   });
 
@@ -126,11 +127,12 @@ export function SidebarAccountMenu({
         />
       </button>
 
-      <section
-        aria-label="Account and Facebook linking"
+      <ScrollArea
+        viewportProps={{ role: "region", "aria-label": "Account and Facebook linking" }}
         className="sidebar-account-popover"
         hidden={!open}
         id="sidebar-account-popover"
+        style={{ position: "absolute" }}
       >
           <div className="sidebar-account-heading">
             <span className="sidebar-account-heading-icon" aria-hidden="true">
@@ -144,11 +146,7 @@ export function SidebarAccountMenu({
 
           <div className="sidebar-facebook-link">
             <p className="sidebar-popover-label">Facebook sign-in</p>
-            {isDemo ? (
-              <p className="account-status-note" role="status">
-                Sign in to manage a Facebook link.
-              </p>
-            ) : linkStatus.isPending ? (
+            {linkStatus.isPending ? (
               <p className="account-status-note" role="status">Checking link status…</p>
             ) : linkStatus.isError ? (
               <div className="sidebar-link-status-error">
@@ -187,6 +185,7 @@ export function SidebarAccountMenu({
                 size="small"
                 variant="outline"
               >
+                <Facebook aria-hidden="true" size={16} />
                 {facebook.pendingIntent === "link" ? "Connecting…" : "Link Facebook"}
               </Button>
             )}
@@ -203,19 +202,26 @@ export function SidebarAccountMenu({
               to="/settings/account"
             >
               <ExternalLink aria-hidden="true" size={15} />
-              Account &amp; Linking settings
+              Account & Linking settings
             </Link>
-            <Button
-              className="sidebar-signout-button"
-              disabled={facebook.pendingIntent !== null}
-              onClick={() => void handleSignOut()}
-              variant="ghost"
-            >
-              <LogOut aria-hidden="true" size={15} />
-              Sign out
-            </Button>
+            {isDemo ? (
+              <Link className="sidebar-account-link" onClick={closeForNavigation} to="/">
+                <LogOut aria-hidden="true" size={15} />
+                Exit preview
+              </Link>
+            ) : (
+              <Button
+                className="sidebar-signout-button"
+                disabled={facebook.pendingIntent !== null}
+                onClick={() => void handleSignOut()}
+                variant="ghost"
+              >
+                <LogOut aria-hidden="true" size={15} />
+                Sign out
+              </Button>
+            )}
           </div>
-      </section>
+      </ScrollArea>
     </div>
   );
 }

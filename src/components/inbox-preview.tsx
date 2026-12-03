@@ -1,11 +1,17 @@
+import { getMessageAttachments, type Attachment } from "../lib/message-attachments";
+import { MediaViewer, MessageBody } from "./message-attachments";
+import { ScrollArea } from "./ui/scroll-area";
+import { Select, SelectItem } from "./ui/select";
 import {
+  type InfiniteData,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { ArrowLeft, Inbox, Search } from "lucide-react";
+import { ArrowLeft, Info, Inbox, RefreshCw, Search, X } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -13,16 +19,19 @@ import {
   useRef,
   useState,
 } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 import {
   ApiError,
   assignConversation,
+  bulkReviewExternalReplies,
   changeConversationStatus,
+  confirmExternalHumanReply,
+  conversationListRetryDelay,
   getConversationMessageAttempt,
   getConversationReplyEligibility,
   getConversation,
   getFacebookPages,
-  getAccessToken,
   getMyInboxPages,
   getPageAgentMemberships,
   listConversationMessages,
@@ -37,7 +46,9 @@ import {
   conversationListFixture,
   pageListFixture,
 } from "../mocks/fixtures";
+import { CONVERSATION_OUTCOMES } from "../types/api";
 import type {
+  ChangeConversationStatusDto,
   ConversationDetailResponseDto,
   ConversationMessageListResponseDto,
   ConversationMessageResponseDto,
@@ -219,7 +230,7 @@ function demoAgentInboxPagePreferences(
   selectedPageIds: string[],
 ): AgentInboxPagesResponseDto {
   return {
-    items: pageListFixture.map((page) => ({
+    items: pageListFixture.filter((page) => page.isActive).map((page) => ({
       id: page.id,
       name: page.name,
       unreadCount: 0,
@@ -246,6 +257,49 @@ function formatTime(value: string | null | undefined) {
       }).format(date);
 }
 
+const inboxTimeFormatter = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+const inboxDateFormatter = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const inboxOlderDateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+function formatInboxTime(value: string) {
+  const date = new Date(value);
+  const today = new Date();
+  if (Number.isNaN(date.getTime())) return "Unknown time";
+  if (date.toDateString() === today.toDateString()) return inboxTimeFormatter.format(date);
+  return (date.getFullYear() === today.getFullYear()
+    ? inboxDateFormatter
+    : inboxOlderDateFormatter
+  ).format(date);
+}
+
+const messageTimeFormatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const messageDayFormatter = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const messagePastYearFormatter = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+
+function messageDayLabel(timestamp: string) {
+  const date = new Date(timestamp);
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) return "Today";
+  return (date.getFullYear() === today.getFullYear() ? messageDayFormatter : messagePastYearFormatter).format(date);
+}
+
+function replyWindowLabel(expiresAt: string, lastInboundAt?: string | null) {
+  const standardEnds = lastInboundAt ? Date.parse(lastInboundAt) + 24 * 60 * 60 * 1_000 : NaN;
+  const expires = Date.parse(expiresAt);
+  const now = Date.now();
+  const standard = Number.isFinite(standardEnds) && standardEnds > now;
+  const end = standard ? Math.min(standardEnds, expires) : expires;
+  if (!Number.isFinite(end) || end <= now) return null;
+  const minutes = Math.ceil((end - now) / 60_000);
+  const remaining = minutes >= 1440 ? `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`
+    : minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
+  return { text: `${standard ? "Standard reply window" : "Reply window"} · ${remaining} left`, endsAt: new Date(end).toISOString() };
+}
+
+function pageColorIndex(id: string) {
+  return Array.from(id).reduce((hash, character) => (hash * 31 + character.charCodeAt(0)) % 5, 0);
+}
+
 function contactInitials(value: string | null) {
   const name = value?.trim();
   if (!name) return "FB";
@@ -260,20 +314,21 @@ function contactInitials(value: string | null) {
 function previewFor(conversation: ConversationSummaryResponseDto) {
   const message = conversation.messages.at(-1);
   if (!message) return "No message preview";
-  if (message.content?.trim()) return message.content;
+  const prefix = message.replyOrigin === "automated" ? "Auto: " : "";
+  if (message.content?.trim()) return prefix + message.content;
   switch (message.messageType) {
     case "IMAGE":
-      return "Sent a photo";
+      return prefix + (message.isGif ? "Sent a GIF" : "Sent a photo");
     case "VIDEO":
-      return "Sent a video";
+      return prefix + "Sent a video";
     case "AUDIO":
-      return "Sent an audio message";
+      return prefix + "Sent an audio message";
     case "FILE":
-      return "Sent a file";
+      return prefix + "Sent a file";
     case "STICKER":
-      return "Sent a sticker";
+      return prefix + "Sent a sticker";
     default:
-      return "Message preview unavailable";
+      return prefix + "Sent a message";
   }
 }
 
@@ -302,6 +357,31 @@ function messageFallback(message: ConversationMessageResponseDto) {
   }
 }
 
+function metaSystemNote(message: ConversationMessageResponseDto): string | null {
+  const text = message.content?.trim();
+  if (!text) return null;
+  if (message.replyOrigin === "system") return text;
+  if (message.replyOrigin || message.direction !== "OUTBOUND" || message.senderType !== "PAGE") return null;
+
+  const tags = message.metadata?.tags;
+  const entries = tags && typeof tags === "object" && "data" in tags ? tags.data : tags;
+  const hasAdminTextTag = Array.isArray(entries) && entries.some((entry: unknown) =>
+    entry === "admin_text" ||
+    (entry !== null && typeof entry === "object" && "name" in entry && entry.name === "admin_text"),
+  );
+  return hasAdminTextTag ||
+    /^lead stage (?:was )?set to .+/i.test(text) ||
+    /^(?:.+ assigned this conversation to .+|this chat was assigned to .+)$/i.test(text)
+      ? text
+      : null;
+}
+
+const AUTOMATION_REASON_LABELS: Readonly<Record<string, string>> = {
+  AD_EVENT_WITHIN_5S: "Sent within five seconds of a Meta ad reply event.",
+  PRECEDES_FIRST_INBOUND: "Sent before or at the same time as the customer’s first message.",
+  SUB_3S_REPLY: "Sent within three seconds of a customer message.",
+};
+
 function messageSender(message: ConversationMessageResponseDto) {
   switch (message.senderType) {
     case "CUSTOMER":
@@ -309,6 +389,8 @@ function messageSender(message: ConversationMessageResponseDto) {
     case "AGENT":
       return "Agent";
     case "PAGE":
+      if (message.replyOrigin === "automated") return "Page · Automated";
+      if (["unverified", "unknown", "likely_human"].includes(message.replyOrigin ?? "")) return "Page · Unverified";
       return "Page";
   }
 }
@@ -427,13 +509,15 @@ function demoConversationMessages(
 export function InboxPreview() {
   const { conversationId } = useParams<{ conversationId?: string }>();
   const navigate = useNavigate();
-  const { user, isDemo, signOut } = useSession();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { user, isDemo, signOut, authSession, demoRoleControls } = useSession();
+  const realtimeAccessToken = authSession?.accessToken;
   const queryClient = useQueryClient();
   const canFilterOverdue = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<ConversationStatus | "">("");
-  const [pageId, setPageId] = useState("");
+  const [selectedSupervisorPageId, setPageId] = useState("");
   const [assignmentSelection, setAssignmentSelection] =
     useState<KeyedValue<string>>({ key: null, value: "" });
   const [threadActionFeedback, setThreadActionFeedback] = useState<{
@@ -441,9 +525,13 @@ export function InboxPreview() {
     kind: "notice" | "error";
     message: string;
   } | null>(null);
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const [needsReplyOnly, setNeedsReplyOnly] = useState(false);
-  const [overdueOnly, setOverdueOnly] = useState(false);
+  const [category, setCategory] = useState<"all" | "unread" | "needs-reply" | "overdue">("all");
+  const unreadOnly = category === "unread";
+  const needsReplyOnly = category === "needs-reply";
+  const reviewOnly = !isDemo && searchParams.get("filter") === "unverified";
+  const [leavingReviewIds, setLeavingReviewIds] = useState<string[]>([]);
+  const [reviewSelection, setReviewSelection] = useState<Record<string, string>>({});
+  const overdueOnly = canFilterOverdue && category === "overdue";
   const [demoSelectedPageIds, setDemoSelectedPageIds] = useState<string[]>([]);
   const [sendSetupError, setSendSetupError] = useState<string | null>(null);
   const [draftState, setDraftState] = useState<KeyedValue<string>>({
@@ -461,6 +549,7 @@ export function InboxPreview() {
     key: null,
     value: false,
   });
+  const [mediaViewer, setMediaViewer] = useState<{ threadKey: string; attachment: Attachment } | null>(null);
   const [revokedThreadKey, setRevokedThreadKey] = useState<string | null>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
   const threadPaneRef = useRef<HTMLDivElement>(null);
@@ -478,9 +567,10 @@ export function InboxPreview() {
       : null;
   const activeThreadKey =
     user?.id && conversationId ? `${user.id}:${conversationId}` : null;
+  const realtimeConnectionKey = activeThreadKey ?? user?.id ?? null;
   const isRealtimeConnected = Boolean(
-    activeThreadKey &&
-      realtimeState.key === activeThreadKey &&
+    realtimeConnectionKey &&
+      realtimeState.key === realtimeConnectionKey &&
       realtimeState.value,
   );
   const isThreadAccessRevoked = Boolean(
@@ -489,12 +579,14 @@ export function InboxPreview() {
   const draft = activeStorageKey
     ? draftState.key === activeStorageKey
       ? draftState.value
-      : readDraft(activeStorageKey)
+      : demoRoleControls ? "" : readDraft(activeStorageKey)
     : "";
+  const viewingAttachment = mediaViewer?.threadKey === activeThreadKey && !isThreadAccessRevoked
+    ? mediaViewer.attachment : null;
   const activeAttempt = activeStorageKey
     ? attemptState.key === activeStorageKey
       ? attemptState.value
-      : readStoredAttempt(activeStorageKey)
+      : demoRoleControls ? null : readStoredAttempt(activeStorageKey)
     : null;
   const selectedFile =
     activeStorageKey && attachmentState.key === activeStorageKey
@@ -522,9 +614,9 @@ export function InboxPreview() {
     (value: string) => {
       if (!activeStorageKey) return;
       setDraftState({ key: activeStorageKey, value });
-      writeDraft(activeStorageKey, value);
+      if (!demoRoleControls) writeDraft(activeStorageKey, value);
     },
-    [activeStorageKey],
+    [activeStorageKey, demoRoleControls],
   );
   const updateAttachment = useCallback(
     (file: File | null) => {
@@ -543,15 +635,15 @@ export function InboxPreview() {
       return;
     }
     if (draftState.key !== activeStorageKey) {
-      setDraftState({ key: activeStorageKey, value: readDraft(activeStorageKey) });
+      setDraftState({ key: activeStorageKey, value: demoRoleControls ? "" : readDraft(activeStorageKey) });
     }
     if (attemptState.key !== activeStorageKey) {
       setAttemptState({
         key: activeStorageKey,
-        value: readStoredAttempt(activeStorageKey),
+        value: demoRoleControls ? null : readStoredAttempt(activeStorageKey),
       });
     }
-  }, [activeStorageKey, attemptState.key, attachmentState.key, draftState.key]);
+  }, [activeStorageKey, attemptState.key, attachmentState.key, demoRoleControls, draftState.key]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => setSearch(searchInput.trim()), 250);
@@ -567,21 +659,30 @@ export function InboxPreview() {
   }, [status, user?.role]);
 
   useEffect(() => {
-    if (!canFilterOverdue && overdueOnly) setOverdueOnly(false);
-  }, [canFilterOverdue, overdueOnly]);
+    if (!canFilterOverdue && category === "overdue") setCategory("all");
+  }, [canFilterOverdue, category]);
 
   const pagesQuery = useQuery({
     queryKey: ["facebook-pages", user?.id, isDemo],
     queryFn: (): Promise<FacebookPageListResponseDto> =>
       isDemo ? Promise.resolve(pageListFixture) : getFacebookPages(),
     enabled: Boolean(user && (isDemo || user.role !== "AGENT")),
+    select: (pages) => pages.filter((page) => page.isActive),
+    refetchInterval: isDemo || user?.role === "AGENT" ? false : 30_000,
   });
+  const pageId = pagesQuery.data?.some((page) => page.id === selectedSupervisorPageId)
+    ? selectedSupervisorPageId
+    : "";
+
+  useEffect(() => {
+    if (pagesQuery.isSuccess && selectedSupervisorPageId !== pageId) setPageId("");
+  }, [pageId, pagesQuery.isSuccess, selectedSupervisorPageId]);
 
   const agentInboxPagesQuery = useQuery({
     queryKey: ["agent-inbox-pages", user?.id],
     queryFn: getMyInboxPages,
     enabled: Boolean(user && user.role === "AGENT" && !isDemo),
-    refetchInterval: isRealtimeConnected ? false : 30_000,
+    refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
 
@@ -640,19 +741,26 @@ export function InboxPreview() {
     pageSelectionMutation.mutate({ selectedPageIds: nextPageIds });
   }
 
+  const conversationFilters = {
+    ...(search ? { search } : {}),
+    ...(status ? { status } : {}),
+    ...(user?.role === "AGENT" && selectedPageIds.length ? { pageIds: selectedPageIds } : {}),
+    ...(user?.role !== "AGENT" && pageId ? { pageId } : {}),
+    ...(unreadOnly ? { unreadOnly: true } : {}),
+    ...(needsReplyOnly ? { needsReplyOnly: true } : {}),
+    ...(overdueOnly ? { overdueOnly: true } : {}),
+  };
+  const reviewSelectionScope = JSON.stringify([reviewOnly, conversationFilters]);
+  useEffect(() => {
+    setReviewSelection({});
+    setBulkReviewFeedback("");
+  }, [reviewSelectionScope]);
+  const conversationsQueryKey = [
+    "conversations", user?.id, isDemo, conversationFilters, reviewOnly,
+  ] as const;
+
   const conversationsQuery = useInfiniteQuery({
-    queryKey: [
-      "conversations",
-      user?.id,
-      isDemo,
-      search,
-      status,
-      pageId,
-      selectedPageIds,
-      unreadOnly,
-      needsReplyOnly,
-      canFilterOverdue && overdueOnly,
-    ],
+    queryKey: conversationsQueryKey,
     queryFn: ({ pageParam }) =>
       isDemo
         ? Promise.resolve(
@@ -668,15 +776,8 @@ export function InboxPreview() {
             ),
           )
         : listConversations({
-            ...(search ? { search } : {}),
-            ...(status ? { status } : {}),
-            ...(user?.role === "AGENT" && selectedPageIds.length
-              ? { pageIds: selectedPageIds }
-              : {}),
-            ...(user?.role !== "AGENT" && pageId ? { pageId } : {}),
-            ...(unreadOnly ? { unreadOnly: true } : {}),
-            ...(needsReplyOnly ? { needsReplyOnly: true } : {}),
-            ...(canFilterOverdue && overdueOnly ? { overdueOnly: true } : {}),
+            ...conversationFilters,
+            ...(reviewOnly ? { unverifiedPageRepliesOnly: true } : {}),
             page: pageParam,
             limit: PAGE_SIZE,
           }),
@@ -686,8 +787,13 @@ export function InboxPreview() {
       lastPage.page * lastPage.limit < lastPage.total
         ? lastPage.page + 1
         : undefined,
-    refetchInterval:
-      user && !isDemo && !isRealtimeConnected ? 15_000 : false,
+    refetchInterval: (query) => {
+      if (!user || isDemo) return false;
+      if (errorStatus(query.state.error) === 429) {
+        return Math.max(1_000, conversationListRetryDelay());
+      }
+      return isRealtimeConnected ? false : 15_000;
+    },
     refetchIntervalInBackground: false,
   });
 
@@ -765,7 +871,9 @@ export function InboxPreview() {
         activeAttempt &&
         (activeAttempt.status === "PENDING" || activeAttempt.status === "UNKNOWN"),
     ),
+    retry: false,
     refetchInterval: (query) => {
+      if (query.state.error) return false;
       const currentStatus =
         query.state.data?.attempt.status ?? activeAttempt?.status;
       if (currentStatus === "PENDING") return isRealtimeConnected ? 1_500 : 5_000;
@@ -776,9 +884,20 @@ export function InboxPreview() {
   });
 
   useEffect(() => {
-    if (!user?.id || !conversationId || isDemo || !activeThreadKey) return;
+    if (!user?.id || isDemo || demoRoleControls || !realtimeConnectionKey) return;
     let disposed = false;
     let cleanupSocket: (() => void) | null = null;
+
+    let inboxRefreshTimer: number | undefined;
+    const refreshInbox = () => {
+      if (inboxRefreshTimer !== undefined) return;
+      inboxRefreshTimer = window.setTimeout(() => {
+        inboxRefreshTimer = undefined;
+        if (conversationListRetryDelay() > 0) return;
+        void queryClient.invalidateQueries({ queryKey: ["conversations", user.id] });
+        void queryClient.invalidateQueries({ queryKey: ["agent-inbox-pages", user.id] });
+      }, 2_000);
+    };
 
     const refreshOpenThread = () => {
       void queryClient.invalidateQueries({
@@ -793,22 +912,18 @@ export function InboxPreview() {
       void queryClient.invalidateQueries({
         queryKey: ["conversation-message-attempt", user.id, conversationId],
       });
-      void queryClient.invalidateQueries({
-        queryKey: ["conversations", user.id],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["agent-inbox-pages", user.id],
-      });
     };
 
     void import("../lib/realtime")
       .then(({ createRealtimeClient }) => {
         if (disposed) return;
-        const socket = createRealtimeClient(getAccessToken);
+        const socket = createRealtimeClient(() => realtimeAccessToken);
 
         const onConnect = () => {
           if (disposed) return;
-          setRealtimeState({ key: activeThreadKey, value: true });
+          setRealtimeState({ key: realtimeConnectionKey, value: true });
+          refreshInbox();
+          if (!conversationId || !activeThreadKey) return;
           refreshOpenThread();
           socket.emit("conversation.join", { conversationId }, (ack: unknown) => {
             if (disposed || user.role !== "AGENT") return;
@@ -828,11 +943,7 @@ export function InboxPreview() {
         };
 
         const onDisconnect = () => {
-          if (!disposed) setRealtimeState({ key: activeThreadKey, value: false });
-        };
-
-        const onConnectError = () => {
-          if (!disposed) setRealtimeState({ key: activeThreadKey, value: false });
+          if (!disposed) setRealtimeState({ key: realtimeConnectionKey, value: false });
         };
 
         const onConversationEvent = (payload: unknown) => {
@@ -842,7 +953,9 @@ export function InboxPreview() {
             assignedAgentId?: unknown;
             previousAgentId?: unknown;
           };
-          if (event.conversationId !== conversationId) return;
+          if (typeof event.conversationId !== "string") return;
+          refreshInbox();
+          if (!activeThreadKey || event.conversationId !== conversationId) return;
 
           if (user.role === "AGENT") {
             if (
@@ -861,7 +974,7 @@ export function InboxPreview() {
 
         socket.on("connect", onConnect);
         socket.on("disconnect", onDisconnect);
-        socket.on("connect_error", onConnectError);
+        socket.on("connect_error", onDisconnect);
         socket.on("conversation.assigned", onConversationEvent);
         socket.on("conversation.reassigned", onConversationEvent);
         socket.on("conversation.status_changed", onConversationEvent);
@@ -872,30 +985,32 @@ export function InboxPreview() {
         cleanupSocket = () => {
           socket.off("connect", onConnect);
           socket.off("disconnect", onDisconnect);
-          socket.off("connect_error", onConnectError);
+          socket.off("connect_error", onDisconnect);
           socket.off("conversation.assigned", onConversationEvent);
           socket.off("conversation.reassigned", onConversationEvent);
           socket.off("conversation.status_changed", onConversationEvent);
           socket.off("message.received", onConversationEvent);
           socket.off("message.sent", onConversationEvent);
-          if (socket.connected) socket.emit("conversation.leave", { conversationId });
+          if (socket.connected && conversationId)
+            socket.emit("conversation.leave", { conversationId });
           socket.disconnect();
         };
       })
       .catch(() => {
-        if (!disposed) setRealtimeState({ key: activeThreadKey, value: false });
+        if (!disposed) setRealtimeState({ key: realtimeConnectionKey, value: false });
       });
 
     return () => {
       disposed = true;
       cleanupSocket?.();
+      window.clearTimeout(inboxRefreshTimer);
       setRealtimeState((current) =>
-        current.key === activeThreadKey
-          ? { key: activeThreadKey, value: false }
+        current.key === realtimeConnectionKey
+          ? { key: realtimeConnectionKey, value: false }
           : current,
       );
     };
-  }, [activeThreadKey, conversationId, isDemo, queryClient, user?.id, user?.role]);
+  }, [activeThreadKey, conversationId, demoRoleControls, isDemo, queryClient, realtimeAccessToken, realtimeConnectionKey, user?.id, user?.role]);
 
   useEffect(() => {
     if (user?.role !== "AGENT" || !activeThreadKey) return;
@@ -931,6 +1046,7 @@ export function InboxPreview() {
       // that older response before applying the send result so it cannot
       // overwrite a newer SENT, FAILED, or UNKNOWN state.
       await queryClient.cancelQueries({ queryKey: attemptQueryKey });
+      queryClient.setQueryData(attemptQueryKey, result);
       persistAttempt(variables.storageKey, {
         id: attempt.id,
         requestId: attempt.requestId,
@@ -950,6 +1066,9 @@ export function InboxPreview() {
               : current,
           );
         }
+        void queryClient.invalidateQueries({
+          queryKey: ["conversation", variables.userId, isDemo, variables.conversationId],
+        });
         void queryClient.invalidateQueries({
           queryKey: [
             "conversation-messages",
@@ -1013,11 +1132,182 @@ export function InboxPreview() {
     },
   });
 
+  const statusDialogRef = useRef<HTMLDialogElement>(null);
+  const [statusConfirmation, setStatusConfirmation] = useState<{
+    conversationId: string;
+    status: "RESOLVED" | "CLOSED";
+  } | null>(null);
+  const [resolutionOutcome, setResolutionOutcome] =
+    useState<ChangeConversationStatusDto["outcome"]>();
+
+  useLayoutEffect(() => {
+    const dialog = statusDialogRef.current;
+    if (!statusConfirmation || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [statusConfirmation]);
+
+  useEffect(() => {
+    setStatusConfirmation(null);
+  }, [conversationId]);
+
+  const activeReviewThread = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    activeReviewThread.current = reviewOnly ? conversationId : undefined;
+  }, [conversationId, reviewOnly]);
+
+  async function refreshReviewedReplies(ids: string[]) {
+    if (reviewOnly && ids.length) {
+      setLeavingReviewIds(ids);
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 160));
+      }
+    }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["conversations", user?.id] }),
+      queryClient.invalidateQueries({ queryKey: ["agent-inbox-pages", user?.id] }),
+      ...ids.flatMap((id) => [
+        queryClient.invalidateQueries({ queryKey: ["conversation", user?.id, isDemo, id] }),
+        queryClient.invalidateQueries({ queryKey: ["conversation-messages", user?.id, isDemo, id] }),
+      ]),
+    ]);
+    if (conversationId && ids.includes(conversationId) && activeReviewThread.current === conversationId) {
+      const pages = queryClient.getQueryData<typeof conversationsQuery.data>(conversationsQueryKey)?.pages;
+      const available = pages?.flatMap((page) => page.items).filter((item) => !ids.includes(item.id)) ?? [];
+      const index = conversationItems.findIndex(({ id }) => id === conversationId);
+      const next = conversationItems.slice(index + 1).find((item) => available.some(({ id }) => id === item.id))
+        ?? available[0];
+      if (next) selectConversation(next.id);
+      else navigate(inboxLocation("/inbox"));
+    }
+    setLeavingReviewIds([]);
+  }
+
+  function inboxLocation(pathname: string) {
+    const query = searchParams.toString();
+    return { pathname, search: query ? `?${query}` : "" };
+  }
+
+  function toggleReviewFilter() {
+    const next = new URLSearchParams(searchParams);
+    if (reviewOnly) next.delete("filter");
+    else next.set("filter", "unverified");
+    setSearchParams(next);
+    setReviewSelection({});
+    setBulkReviewFeedback("");
+  }
+
+  const [replyReviewAnnouncement, setReplyReviewAnnouncement] = useState("");
+  const [undoReply, setUndoReply] = useState<{ conversationId: string; messageId: string } | null>(null);
+  useEffect(() => {
+    if (!undoReply) return;
+    const timer = window.setTimeout(() => setUndoReply(null), 55_000);
+    return () => window.clearTimeout(timer);
+  }, [undoReply]);
+  const confirmReplyMutation = useMutation({
+    mutationFn: ({ conversationId: targetId, messageId, decision }: {
+      conversationId: string; messageId: string; decision: "human" | "automated" | "undo";
+    }) => confirmExternalHumanReply(targetId, messageId, decision),
+    onSuccess: async (updated, { conversationId: targetId, messageId, decision }) => {
+      queryClient.setQueryData(["conversation", user?.id, isDemo, targetId], updated);
+      if (decision !== "undo") {
+        queryClient.setQueryData<InfiniteData<ConversationMessageListResponseDto>>(
+          ["conversation-messages", user?.id, isDemo, targetId],
+          (current) => current && {
+            ...current,
+            pages: current.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) => item.id === messageId ? {
+                ...item,
+                replyOrigin: decision,
+                replyClassification: {
+                  classificationSource: "agent",
+                  classificationReasons: item.replyClassification?.classificationReasons ?? [],
+                  classifiedAt: new Date().toISOString(),
+                  classifiedByAgentId: user?.id,
+                  classifiedByName: user?.fullName ?? undefined,
+                },
+              } : item),
+            })),
+          },
+        );
+      }
+      setUndoReply(decision === "undo" ? null : { conversationId: targetId, messageId });
+      if (reviewOnly && decision !== "undo") {
+        toast.success(decision === "automated" ? "Marked automated" : "Marked human", {
+          duration: 55_000,
+          action: { label: "Undo", onClick: () => confirmReplyMutation.mutate({ conversationId: targetId, messageId, decision: "undo" }) },
+        });
+      }
+      await refreshReviewedReplies(decision === "undo" ? [] : [targetId]);
+      if (decision === "undo") {
+        void queryClient.invalidateQueries({ queryKey: ["conversation-messages", user?.id, isDemo, targetId] });
+      }
+      const message = decision === "automated"
+        ? "Marked as automated. Only a human reply clears Needs reply."
+        : decision === "undo" ? "Reply decision undone." : "Human reply confirmed.";
+      setThreadActionFeedback(null);
+      setReplyReviewAnnouncement(message);
+    },
+    onError: (error, { conversationId: targetId }) => {
+      setThreadActionFeedback({
+        conversationId: targetId,
+        kind: "error",
+        message: errorMessage(error, "Could not update the reply decision."),
+      });
+    },
+  });
+
+  const [bulkReviewFeedback, setBulkReviewFeedback] = useState("");
+  const bulkReview = useMutation({
+    mutationFn: async (decision: "human" | "automated") => {
+      const targets = Object.entries(reviewSelection);
+      const succeeded = await bulkReviewExternalReplies(targets, decision);
+      return { succeeded, total: targets.length, decision };
+    },
+    onSuccess: async ({ succeeded, total, decision }) => {
+      const successIds = succeeded.map(([id]) => id);
+      setReviewSelection((current) => Object.fromEntries(
+        Object.entries(current).filter(([id]) => !successIds.includes(id)),
+      ));
+      setBulkReviewFeedback(`${succeeded.length} of ${total} replies updated.`);
+      if (succeeded.length) {
+        toast.success(`${succeeded.length} marked ${decision}`, {
+          duration: 55_000,
+          action: { label: "Undo", onClick: async () => {
+            const restored = (await bulkReviewExternalReplies(succeeded, "undo")).length;
+            toast.info(`${restored} of ${succeeded.length} decisions undone.`);
+            void queryClient.invalidateQueries({ queryKey: ["conversations", user?.id] });
+            void queryClient.invalidateQueries({ queryKey: ["conversation", user?.id] });
+            void queryClient.invalidateQueries({ queryKey: ["conversation-messages", user?.id] });
+          } },
+        });
+      }
+      await refreshReviewedReplies(successIds);
+    },
+  });
+
+  const selectAllReview = useMutation({
+    mutationFn: async (scope: string) => {
+      const selected: Record<string, string> = {};
+      for (let page = 1; ; page += 1) {
+        const result = await listConversations({ ...conversationFilters, unverifiedPageRepliesOnly: true, page, limit: 100 });
+        for (const item of result.items) {
+          if (item.replyReviewMessageId) selected[item.id] = item.replyReviewMessageId;
+        }
+        if (page * result.limit >= result.total) return { scope, selected };
+      }
+    },
+    onSuccess: ({ scope, selected }) => {
+      if (scope === reviewSelectionScope) setReviewSelection(selected);
+    },
+    onError: () => setBulkReviewFeedback("Could not select all replies. Try again."),
+  });
+
   const statusMutation = useMutation({
-    mutationFn: ({ conversationId: targetId, status: nextStatus }: {
+    mutationFn: ({ conversationId: targetId, status: nextStatus, outcome }: {
       conversationId: string;
-      status: ConversationStatus;
-    }) => changeConversationStatus(targetId, { status: nextStatus }),
+    } & ChangeConversationStatusDto) => changeConversationStatus(targetId, { status: nextStatus, outcome }),
     onSuccess: async (updatedConversation, variables) => {
       if (user?.id) {
         queryClient.setQueryData(
@@ -1082,16 +1372,24 @@ export function InboxPreview() {
     },
   });
 
+  const attemptLookupError = messageAttemptQuery.error;
+  const canResubmitMissingAttempt =
+    activeAttempt?.status === "UNKNOWN" && !activeAttempt.id &&
+    attemptLookupError instanceof ApiError &&
+    attemptLookupError.status === 404 &&
+    attemptLookupError.code === "MESSAGE_SEND_ATTEMPT_NOT_FOUND";
+
   function sendDraft(
     text: string,
     file: File | null = selectedFile,
     humanAgentConfirmed = false,
+    existingRequestId?: string,
   ) {
-    if (!user?.id || !conversationId || !activeStorageKey || isDemo) return;
+    if (!user?.id || !conversationId || !activeStorageKey || isDemo || demoRoleControls) return;
     if (
       sendMessageMutation.isPending ||
       activeAttempt?.status === "PENDING" ||
-      activeAttempt?.status === "UNKNOWN"
+      (activeAttempt?.status === "UNKNOWN" && !existingRequestId)
     ) {
       return;
     }
@@ -1102,7 +1400,7 @@ export function InboxPreview() {
     if (!text.trim() && !file) return;
     let requestId: string;
     try {
-      requestId = createRequestId();
+      requestId = existingRequestId ?? createRequestId();
     } catch (error) {
       setSendSetupError(errorMessage(error, "A secure request ID could not be created."));
       return;
@@ -1131,11 +1429,11 @@ export function InboxPreview() {
 
   function retryOrCheckAttempt(humanAgentConfirmed: boolean) {
     if (!activeAttempt) return;
-    if (activeAttempt.status === "UNKNOWN") {
-      void messageAttemptQuery.refetch();
+    if (activeAttempt.status === "UNKNOWN" && !canResubmitMissingAttempt) {
+      void messageAttemptQuery.refetch({ cancelRefetch: false });
       return;
     }
-    if (activeAttempt.status === "FAILED") {
+    if (activeAttempt.status === "FAILED" || canResubmitMissingAttempt) {
       if (replyEligibilityQuery.data?.allowed !== true) {
         setSendSetupError(
           replyEligibilityQuery.data?.reason?.trim() ||
@@ -1161,6 +1459,7 @@ export function InboxPreview() {
         activeAttempt.submittedText,
         activeAttempt.isMedia ? selectedFile : null,
         humanAgentConfirmed,
+        canResubmitMissingAttempt ? activeAttempt.requestId : undefined,
       );
     }
   }
@@ -1169,10 +1468,13 @@ export function InboxPreview() {
     conversationsQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const conversationTotal = conversationsQuery.data?.pages[0]?.total ?? 0;
   const conversation = conversationQuery.data;
-  const eligibility: ConversationReplyEligibilityResponseDto = isDemo
+  const selectedAssignmentId = assignmentSelection.key === conversation?.id
+    ? assignmentSelection.value
+    : conversation?.assignedAgentId ?? "";
+  const eligibility: ConversationReplyEligibilityResponseDto = isDemo || demoRoleControls
     ? {
         allowed: false,
-        reason: "Replies are disabled in sample data.",
+        reason: "Replies are disabled in preview. Text typed here is temporary.",
         expiresAt: null,
         humanAgentConfirmationRequired: false,
       }
@@ -1191,12 +1493,14 @@ export function InboxPreview() {
           reason: "Replies are not available for this conversation.",
         }
       : eligibility;
-  const composerStatus = toReplyStatus(activeAttempt?.status);
-  const composerStatusMessage =
-    activeAttempt?.statusMessage ??
-    (messageAttemptQuery.isError && activeAttempt?.status === "UNKNOWN"
-      ? "The status check failed. Select Check status to try again."
-      : null);
+  const composerStatus = toReplyStatus(canResubmitMissingAttempt ? "FAILED" : activeAttempt?.status);
+  const composerStatusMessage = canResubmitMissingAttempt
+    ? "The server has no record of this send. Retry to submit it with the same request ID."
+    : activeAttempt?.status === "UNKNOWN" && messageAttemptQuery.isFetching
+      ? "Checking send status…"
+      : activeAttempt?.status === "UNKNOWN" && attemptLookupError
+        ? errorMessage(attemptLookupError, "The status check failed. Select Check status to try again.")
+        : activeAttempt?.statusMessage;
   const timelineMessages = useMemo(
     () =>
       (messagesQuery.data?.pages.flatMap((page) => page.items) ?? []).sort(
@@ -1206,6 +1510,45 @@ export function InboxPreview() {
       ),
     [messagesQuery.data],
   );
+  const newestUnverifiedReply = conversation && needsReply(conversation)
+    ? timelineMessages.filter((message) =>
+        ["unverified", "unknown", "likely_human"].includes(message.replyOrigin ?? "") &&
+        Boolean(conversation.lastInboundAt && Date.parse(message.sentAt) >= Date.parse(conversation.lastInboundAt)),
+      ).at(-1)
+    : undefined;
+  const { mutate: decideReply, isPending: decidingReply } = confirmReplyMutation;
+  useEffect(() => {
+    if (!conversationId || !newestUnverifiedReply || isDemo || isThreadAccessRevoked || decidingReply) return;
+    function keyboardReview(event: globalThis.KeyboardEvent) {
+      if (event.repeat || event.ctrlKey || event.metaKey) return;
+      if (!(event.target instanceof HTMLElement) || !event.target.closest(".inbox-thread-pane")) return;
+      if (event.target.closest("input, textarea, select, [contenteditable], dialog")) return;
+      const threadShortcut = event.altKey && event.shiftKey;
+      const focusedShortcut = !event.altKey && !event.shiftKey && event.target.closest(".inbox-reply-review");
+      if (!threadShortcut && !focusedShortcut) return;
+      const key = event.code;
+      if (key !== "KeyH" && key !== "KeyA") return;
+      event.preventDefault();
+      decideReply({ conversationId: conversationId!, messageId: newestUnverifiedReply!.id, decision: key === "KeyH" ? "human" : "automated" });
+    }
+    document.addEventListener("keydown", keyboardReview);
+    return () => document.removeEventListener("keydown", keyboardReview);
+  }, [conversationId, newestUnverifiedReply, isDemo, isThreadAccessRevoked, decidingReply, decideReply]);
+  const mediaGallery = useMemo(() => {
+    if (!viewingAttachment || demoRoleControls) return [];
+    const items = timelineMessages.flatMap((message) => getMessageAttachments(message.metadata, message.messageType).map((item) => ({
+      ...item,
+      caption: `${message.direction === "INBOUND" ? conversation?.contact.displayName || "Customer" : message.senderType === "PAGE" ? conversation?.page.name || "Page" : messageSender(message)} · ${formatTime(message.sentAt)}`,
+    })))
+      .filter(({ kind }) => kind === "image" || kind === "video");
+    if (!items.some((item) => item.url === viewingAttachment.url)) items.push({ ...viewingAttachment, caption: viewingAttachment.caption ?? "" });
+    return [...new Map(items.map((item) => [item.url, item])).values()];
+  }, [timelineMessages, viewingAttachment, demoRoleControls, conversation?.contact.displayName, conversation?.page.name]);
+
+  function openAttachment(attachment: Attachment) {
+    if (activeThreadKey && !demoRoleControls) setMediaViewer({ threadKey: activeThreadKey, attachment });
+  }
+
 
   const polledAttempt = messageAttemptQuery.data?.attempt;
   useEffect(() => {
@@ -1247,6 +1590,9 @@ export function InboxPreview() {
             : current,
         );
       }
+      void queryClient.invalidateQueries({
+        queryKey: ["conversation", user.id, isDemo, conversationId],
+      });
       void queryClient.invalidateQueries({
         queryKey: ["conversation-messages", user.id, isDemo, conversationId],
       });
@@ -1326,7 +1672,9 @@ export function InboxPreview() {
     if (conversationId && previousId !== conversationId) {
       threadPaneRef.current?.focus();
     } else if (!conversationId && previousId) {
-      (selectedConversationButtonRef.current ?? listHeadingRef.current)?.focus();
+      const target = selectedConversationButtonRef.current ?? listHeadingRef.current;
+      target?.focus({ preventScroll: true });
+      selectedConversationButtonRef.current?.scrollIntoView({ block: "nearest" });
     }
   }, [conversationId]);
 
@@ -1341,17 +1689,36 @@ export function InboxPreview() {
 
   function selectConversation(id: string) {
     lastSelectedConversationIdRef.current = id;
-    navigate(`/inbox/${encodeURIComponent(id)}`);
+    navigate(inboxLocation(`/inbox/${encodeURIComponent(id)}`));
   }
 
   function loadOlderMessages() {
-    if (!messageListRef.current || !messagesQuery.hasNextPage || messagesQuery.isFetchingNextPage) {
-      return;
-    }
+    if (!messageListRef.current || !messagesQuery.hasNextPage || messagesQuery.isFetchingNextPage) return;
     previousScrollHeightRef.current = messageListRef.current.scrollHeight;
     pendingScrollConversationIdRef.current = conversationId ?? null;
     void messagesQuery.fetchNextPage();
   }
+
+  const availablePageCount = user?.role === "AGENT" ? agentInboxPages?.items.length : pagesQuery.data?.length;
+  const showPageName = availablePageCount !== 1;
+  const replyWindow = composerEligibility.allowed && composerEligibility.expiresAt
+    ? replyWindowLabel(composerEligibility.expiresAt, conversation?.lastInboundAt)
+    : null;
+  const firstConversationPage = conversationsQuery.data?.pages[0];
+  const tabCounts = firstConversationPage?.tabCounts;
+  const inboxTabs = [
+    { id: "all", label: "All", count: undefined },
+    { id: "unread", label: "Unread", count: tabCounts?.unread },
+    { id: "needs-reply", label: "Needs reply", count: tabCounts?.needsReply },
+    ...(canFilterOverdue ? [{ id: "overdue" as const, label: "Overdue", count: tabCounts?.overdue }] : []),
+  ] as const;
+
+  const alternateConversationPage = queryClient.getQueryData<typeof conversationsQuery.data>(
+    ["conversations", user?.id, isDemo, conversationFilters, !reviewOnly],
+  )?.pages[0];
+  const reviewCount = firstConversationPage?.unverifiedReplyTotal
+    ?? (reviewOnly ? firstConversationPage?.total : undefined)
+    ?? alternateConversationPage?.unverifiedReplyTotal;
 
   const conversationListErrorStatus = errorStatus(conversationsQuery.error);
   const conversationDetailErrorStatus = errorStatus(conversationQuery.error);
@@ -1375,16 +1742,32 @@ export function InboxPreview() {
       <div className={`inbox-layout${conversationId ? " has-selection" : ""}`}>
         <Card className="inbox-list-pane" as="section" aria-labelledby="inbox-list-title">
           <div className="inbox-list-heading">
-            <div>
-              <h2 id="inbox-list-title" ref={listHeadingRef} tabIndex={-1}>
-                {user?.role === "AGENT" ? "Assigned conversations" : "Conversations"}
-              </h2>
-              <p>
-                {conversationsQuery.isPending
-                  ? "Loading conversations…"
-                  : `${conversationTotal} ${conversationTotal === 1 ? "conversation" : "conversations"}`}
-              </p>
-            </div>
+            <h2 id="inbox-list-title" ref={listHeadingRef} tabIndex={-1}>
+              {user?.role === "AGENT" ? "Assigned conversations" : "Conversations"}
+            </h2>
+            {conversationsQuery.isSuccess && (
+              <span className="inbox-list-count" aria-label={`${conversationTotal} conversations`}>
+                {conversationTotal.toLocaleString()}
+              </span>
+            )}
+            <Button
+              aria-label="Refresh inbox"
+              className="inbox-list-refresh"
+              disabled={conversationsQuery.isFetching || pagesQuery.isFetching || agentInboxPagesQuery.isFetching}
+              onClick={async () => {
+                if (user?.role === "AGENT") {
+                  if (!isDemo) await agentInboxPagesQuery.refetch();
+                } else {
+                  await pagesQuery.refetch();
+                }
+                void queryClient.invalidateQueries({ queryKey: ["conversations", user?.id] });
+              }}
+              size="icon"
+              title="Refresh the conversation list"
+              variant="ghost"
+            >
+              <RefreshCw aria-hidden="true" size={16} />
+            </Button>
           </div>
 
           <label className="inbox-search">
@@ -1399,23 +1782,41 @@ export function InboxPreview() {
             />
           </label>
 
+          <div aria-label="Conversation categories" className="inbox-categories" role="group">
+            {inboxTabs.map(({ id, label, count }) => (
+              <button
+                key={id}
+                type="button"
+                aria-label={label}
+                aria-description={count === undefined ? undefined : `${count} conversations`}
+                aria-pressed={category === id}
+                onClick={() => setCategory(id)}
+              >
+                {label}
+                {count !== undefined && (
+                  <span aria-hidden="true" className="inbox-tab-count">{count.toLocaleString()}</span>
+                )}
+              </button>
+            ))}
+          </div>
+
           <div className="inbox-filters">
             <label className="form-field" htmlFor="inbox-status-filter">
               <span>Status</span>
-              <select
+              <Select
                 id="inbox-status-filter"
-                onChange={(event) => setStatus(event.target.value as ConversationStatus | "")}
+                onValueChange={(value) => setStatus(value as ConversationStatus | "")}
                 value={status}
               >
                 {Object.entries(STATUS_LABELS)
                   .filter(([value]) => user?.role !== "AGENT" || value !== "UNASSIGNED")
                   .map(([value, label]) => (
-                    <option key={value || "all"} value={value}>{label}</option>
+                    <SelectItem key={value || "all"} value={value}>{label}</SelectItem>
                   ))}
-              </select>
+              </Select>
             </label>
             {user?.role === "AGENT" ? (
-              <div className="form-field">
+              <div className="inbox-page-filter">
                 <span>Facebook Pages</span>
                 {agentInboxPages ? (
                   <AgentPagePicker
@@ -1437,51 +1838,19 @@ export function InboxPreview() {
             ) : (
               <label className="form-field" htmlFor="inbox-page-filter">
                 <span>Facebook Page</span>
-                <select
+                <Select
                   disabled={pagesQuery.isPending || pagesQuery.isError}
                   id="inbox-page-filter"
-                  onChange={(event) => setPageId(event.target.value)}
+                  onValueChange={(value) => setPageId(value)}
                   value={pageId}
                 >
-                  <option value="">All available Pages</option>
+                  <SelectItem value="">All active Pages</SelectItem>
                   {pagesQuery.data?.map((page) => (
-                    <option key={page.id} value={page.id}>{page.name}</option>
+                    <SelectItem key={page.id} value={page.id}>{page.name}</SelectItem>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
-            <div
-              aria-label="Conversation quick filters"
-              role="group"
-              style={{ display: "flex", alignItems: "end", gap: "0.4rem", flexWrap: "wrap" }}
-            >
-              <Button
-                aria-pressed={unreadOnly}
-                onClick={() => setUnreadOnly((value) => !value)}
-                size="small"
-                variant={unreadOnly ? "default" : "outline"}
-              >
-                Unread
-              </Button>
-              <Button
-                aria-pressed={needsReplyOnly}
-                onClick={() => setNeedsReplyOnly((value) => !value)}
-                size="small"
-                variant={needsReplyOnly ? "default" : "outline"}
-              >
-                Needs reply
-              </Button>
-              {canFilterOverdue && (
-                <Button
-                  aria-pressed={overdueOnly}
-                  onClick={() => setOverdueOnly((value) => !value)}
-                  size="small"
-                  variant={overdueOnly ? "default" : "outline"}
-                >
-                  Overdue
-                </Button>
-              )}
-            </div>
           </div>
 
           {pagesQuery.isError && (
@@ -1500,7 +1869,16 @@ export function InboxPreview() {
             </p>
           )}
 
-          <div className="inbox-list-scroll">
+          {!isDemo && (
+            <div className="inbox-filter-chips">
+              <button type="button" className="inbox-filter-chip" aria-pressed={reviewOnly} onClick={toggleReviewFilter}>
+                <span>Unverified replies · {reviewCount?.toLocaleString() ?? "…"}</span>
+                {reviewOnly && <X size={14} aria-hidden="true" />}
+              </button>
+            </div>
+          )}
+          {reviewOnly && bulkReviewFeedback && <p role="status" className="inbox-bulk-feedback">{bulkReviewFeedback}</p>}
+          <ScrollArea className="inbox-list-scroll">
             {conversationsQuery.isPending ? (
               <div className="inbox-loading" role="status">
                 <span className="loading-dot" aria-hidden="true" />
@@ -1514,7 +1892,9 @@ export function InboxPreview() {
                     ? "Your session has expired."
                     : conversationListErrorStatus === 403
                       ? "You do not have access to this inbox."
-                      : "Conversations could not be loaded."}
+                      : conversationListErrorStatus === 429
+                        ? "Inbox refresh paused. Convox will retry automatically."
+                        : "Conversations could not be loaded."}
                 </p>
                 {conversationListErrorStatus === 401 ? (
                   <Button onClick={() => void returnToSignIn()} variant="outline">Sign in again</Button>
@@ -1528,7 +1908,9 @@ export function InboxPreview() {
               <div className="inbox-state">
                 <div className="inbox-state-icon" aria-hidden="true"><Inbox size={20} /></div>
                 <p className="inbox-state-title">
-                  {search || status || pageId || selectedPageIds.length || unreadOnly || needsReplyOnly || (canFilterOverdue && overdueOnly)
+                  {reviewOnly
+                    ? "All Page replies verified ✓"
+                    : search || status || pageId || selectedPageIds.length || unreadOnly || needsReplyOnly || (canFilterOverdue && overdueOnly)
                     ? "No conversations match these filters."
                     : user?.role === "AGENT" && agentInboxPages?.items.length === 0
                       ? "No Pages are assigned to this account."
@@ -1544,11 +1926,29 @@ export function InboxPreview() {
               <>
                 <ul className="inbox-conversation-list">
                   {conversationItems.map((item) => (
-                    <li key={item.id}>
+                    <li key={item.id} className={reviewOnly ? `inbox-review-row${leavingReviewIds.includes(item.id) ? " is-leaving" : ""}` : undefined}>
+                      {reviewOnly && item.replyReviewMessageId && (
+                        <input type="checkbox" aria-label={`Select reply from ${item.contact.displayName || "Facebook contact"}`}
+                          checked={Boolean(reviewSelection[item.id])} disabled={bulkReview.isPending || selectAllReview.isPending}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            setReviewSelection((current) => {
+                              const next = { ...current };
+                              if (checked) next[item.id] = item.replyReviewMessageId!;
+                              else delete next[item.id];
+                              return next;
+                            });
+                          }}
+                        />
+                      )}
                       <button
                         aria-current={conversationId === item.id ? "true" : undefined}
-                        className={`inbox-conversation${conversationId === item.id ? " is-selected" : ""}`}
-                        onClick={() => selectConversation(item.id)}
+                        className={`inbox-conversation${conversationId === item.id ? " is-selected" : ""}${item.isUnread ? " is-unread" : ""}`}
+                        data-page-color={pageColorIndex(item.pageId)}
+                        onClick={(event) => {
+                          event.currentTarget.scrollIntoView({ block: "nearest" });
+                          selectConversation(item.id);
+                        }}
                         ref={lastSelectedConversationIdRef.current === item.id ? selectedConversationButtonRef : undefined}
                         type="button"
                       >
@@ -1558,31 +1958,36 @@ export function InboxPreview() {
                         <span className="inbox-conversation-body">
                           <span className="inbox-conversation-topline">
                             <strong>{item.contact.displayName || "Facebook contact"}</strong>
-                            <time dateTime={item.lastMessageAt ?? item.updatedAt}>
-                              {formatTime(item.lastMessageAt ?? item.updatedAt)}
+                            <time
+                              dateTime={item.lastMessageAt ?? item.updatedAt}
+                              title={formatTime(item.lastMessageAt ?? item.updatedAt)}
+                            >
+                              {formatInboxTime(item.lastMessageAt ?? item.updatedAt)}
                             </time>
                           </span>
-                          <span className="inbox-conversation-preview">{previewFor(item)}</span>
-                          <span className="inbox-conversation-meta">
-                            <span className="page-chip">{item.page.name}</span>
-                            <span className={STATUS_CLASSES[item.status]}>{STATUS_LABELS[item.status]}</span>
+                          <span className="inbox-conversation-snippet">
+                            <span className="inbox-conversation-preview">{previewFor(item)}</span>
                             {item.isUnread && (
-                              <span
-                                aria-label="Unread conversation"
-                                className="status-pill status-pill--unread"
-                              >
-                                Unread
+                              <span className="inbox-unread-marker">
+                                <span className="sr-only">Unread conversation</span>
                               </span>
                             )}
-                            {needsReply(item) && (
-                              <span className="status-pill status-pill--needs-reply">
-                                Needs reply
+                          </span>
+                          <span className="inbox-conversation-meta">
+                            {showPageName && (
+                              <span className="inbox-conversation-page" title={`Facebook Page: ${item.page.name}`}>
+                                {item.page.name}
                               </span>
                             )}
-                            {item.isReplyOverdue && (
-                              <span className="status-pill status-pill--unread">
-                                Reply overdue
-                              </span>
+                            {reviewOnly && item.replyReviewVerdict && (
+                              <span className="inbox-review-hint">{item.replyReviewVerdict === "likely_human" ? "Likely human" : "Unknown"}</span>
+                            )}
+                            {item.isReplyOverdue ? (
+                              <span className="status-pill status-pill--unread">Reply overdue</span>
+                            ) : needsReply(item) ? (
+                              <span className="status-pill status-pill--needs-reply">Needs reply</span>
+                            ) : (
+                              <span className={STATUS_CLASSES[item.status]}>{STATUS_LABELS[item.status]}</span>
                             )}
                           </span>
                         </span>
@@ -1605,14 +2010,26 @@ export function InboxPreview() {
                     {conversationsQuery.isFetchingNextPage ? "Loading…" : "Load more conversations"}
                   </Button>
                 )}
-                {conversationsQuery.isFetchNextPageError && (
-                  <p className="inbox-inline-error" role="alert">
-                    More conversations could not be loaded. Use the button to retry.
-                  </p>
-                )}
               </>
             )}
-          </div>
+          </ScrollArea>
+          {reviewOnly && Boolean(reviewCount || Object.keys(reviewSelection).length) && (
+            <div className="inbox-review-bulk-bar" aria-label="Bulk review actions">
+              <span role="status">{Object.keys(reviewSelection).length} selected</span>
+              <Button size="small" variant="ghost" disabled={!reviewCount || bulkReview.isPending || selectAllReview.isPending}
+                onClick={() => {
+                  if ((reviewCount ?? 0) > 25 && !window.confirm(`Select all ${reviewCount} replies in this view?`)) return;
+                  selectAllReview.mutate(reviewSelectionScope);
+                }}>
+                {selectAllReview.isPending ? "Selecting…" : `Select all ${reviewCount ?? 0} in this view`}
+              </Button>
+              {Object.keys(reviewSelection).length > 0 && <>
+                <Button size="small" variant="outline" disabled={bulkReview.isPending || selectAllReview.isPending} onClick={() => bulkReview.mutate("human")}>Mark as human</Button>
+                <Button size="small" variant="outline" disabled={bulkReview.isPending || selectAllReview.isPending} onClick={() => bulkReview.mutate("automated")}>Mark as automated</Button>
+                <Button size="small" variant="ghost" disabled={bulkReview.isPending || selectAllReview.isPending} onClick={() => setReviewSelection({})}>Clear</Button>
+              </>}
+            </div>
+          )}
         </Card>
 
         <Card className="inbox-thread-pane" as="section" aria-label="Selected conversation">
@@ -1638,7 +2055,7 @@ export function InboxPreview() {
             <div className="inbox-thread-error" role="alert">
               <Button
                 className="inbox-mobile-back"
-                onClick={() => navigate("/inbox")}
+                onClick={() => navigate(inboxLocation("/inbox"))}
                 variant="ghost"
               >
                 <ArrowLeft aria-hidden="true" size={16} /> Back to conversations
@@ -1655,7 +2072,7 @@ export function InboxPreview() {
               {conversationDetailErrorStatus === 401 ? (
                 <Button onClick={() => void returnToSignIn()} variant="outline">Sign in again</Button>
               ) : conversationDetailErrorStatus === 403 || conversationDetailErrorStatus === 404 || conversationDetailErrorStatus === 400 ? (
-                <Button onClick={() => navigate("/inbox")} variant="outline">Back to inbox</Button>
+                <Button onClick={() => navigate(inboxLocation("/inbox"))} variant="outline">Back to inbox</Button>
               ) : (
                 <Button onClick={() => void conversationQuery.refetch()} variant="outline">Retry</Button>
               )}
@@ -1664,11 +2081,13 @@ export function InboxPreview() {
             <>
               <header className="inbox-thread-header">
                 <Button
-                  className="inbox-mobile-back"
-                  onClick={() => navigate("/inbox")}
+                  aria-label="Back to conversations"
+                  className="inbox-mobile-back inbox-thread-header__back"
+                  size="icon"
+                  onClick={() => navigate(inboxLocation("/inbox"))}
                   variant="ghost"
                 >
-                  <ArrowLeft aria-hidden="true" size={16} /> Back
+                  <ArrowLeft aria-hidden="true" size={19} />
                 </Button>
                 <div className="inbox-thread-contact">
                   <span className="inbox-contact-avatar" aria-hidden="true">
@@ -1676,15 +2095,138 @@ export function InboxPreview() {
                   </span>
                   <div>
                     <h2>{conversation.contact.displayName || "Facebook contact"}</h2>
-                    <p>{conversation.page.name}</p>
+                    <p>via {conversation.page.name}</p>
                   </div>
                 </div>
+                <div className="inbox-thread-header__status">
+                  {(["ASSIGNED", "IN_PROGRESS", "WAITING_CUSTOMER"] as ConversationStatus[]).includes(conversation.status) && (
+                    <Button
+                      disabled={isDemo || statusMutation.isPending || isThreadAccessRevoked}
+                      onClick={() => {
+                        setThreadActionFeedback(null);
+                        if (needsReply(conversation)) {
+                          setResolutionOutcome(undefined);
+                          setStatusConfirmation({ conversationId: conversation.id, status: "RESOLVED" });
+                        } else {
+                          statusMutation.mutate({ conversationId: conversation.id, status: "RESOLVED" });
+                        }
+                      }}
+                      variant="outline"
+                    >
+                      Resolve
+                    </Button>
+                  )}
+                  {isSupervisor && (conversation.status === "RESOLVED" || conversation.status === "CLOSED") && (
+                    <Button
+                      disabled={isDemo || statusMutation.isPending}
+                      onClick={() => {
+                        setThreadActionFeedback(null);
+                        statusMutation.mutate({ conversationId: conversation.id, status: "UNASSIGNED" });
+                      }}
+                      variant="outline"
+                    >
+                      Reopen
+                    </Button>
+                  )}
+                  {conversation.status === "RESOLVED" && isSupervisor && (
+                    <Button
+                      disabled={isDemo || statusMutation.isPending}
+                      onClick={() => {
+                        setThreadActionFeedback(null);
+                        setStatusConfirmation({ conversationId: conversation.id, status: "CLOSED" });
+                      }}
+                      variant="outline"
+                    >
+                      Close conversation
+                    </Button>
+                  )}
+                  {statusConfirmation?.conversationId === conversation.id && (
+                    <dialog
+                      aria-labelledby="conversation-status-title"
+                      aria-describedby="conversation-status-description"
+                      className="account-editor-dialog"
+                      ref={statusDialogRef}
+                      onCancel={() => setStatusConfirmation(null)}
+                    >
+                      <div className="account-editor-content">
+                        <header className="account-editor-heading">
+                          <h2 id="conversation-status-title">
+                            {statusConfirmation.status === "RESOLVED" ? "Resolve this inquiry?" : "Close this conversation?"}
+                          </h2>
+                          <p className="account-settings-description" id="conversation-status-description">
+                            {statusConfirmation.status === "RESOLVED"
+                              ? "This inquiry is awaiting a reply. Choose why you’re resolving it. It will leave the reply queue and free the agent’s routing slot."
+                              : "Replies on this thread will stay disabled until a supervisor reopens it. A new customer message can start a new conversation."}
+                          </p>
+                        </header>
+                        {statusConfirmation.status === "RESOLVED" && (
+                          <fieldset className="conversation-outcomes">
+                            <legend>Outcome</legend>
+                            {CONVERSATION_OUTCOMES.map((outcome) => (
+                              <label key={outcome}>
+                                <input
+                                  checked={resolutionOutcome === outcome}
+                                  name="conversation-outcome"
+                                  onChange={() => setResolutionOutcome(outcome)}
+                                  type="radio"
+                                />
+                                {outcome}
+                              </label>
+                            ))}
+                          </fieldset>
+                        )}
+                        <div className="account-editor-actions">
+                          <Button onClick={() => setStatusConfirmation(null)} variant="outline">Cancel</Button>
+                          <Button
+                            disabled={statusMutation.isPending || (statusConfirmation.status === "RESOLVED" && !resolutionOutcome)}
+                            onClick={() => {
+                              statusMutation.mutate({
+                                ...statusConfirmation,
+                                outcome: statusConfirmation.status === "RESOLVED" ? resolutionOutcome : undefined,
+                              });
+                              setStatusConfirmation(null);
+                            }}
+                          >
+                            {statusConfirmation.status === "RESOLVED" ? "Resolve inquiry" : "Close conversation"}
+                          </Button>
+                        </div>
+                      </div>
+                    </dialog>
+                  )}
+                </div>
+                <Button
+                  aria-label="Refresh conversation"
+                  className="inbox-thread-header__refresh"
+                  disabled={conversationQuery.isRefetching || messagesQuery.isRefetching}
+                  onClick={() => {
+                    void conversationQuery.refetch();
+                    void messagesQuery.refetch();
+                    if (!isDemo && !isThreadAccessRevoked) void replyEligibilityQuery.refetch();
+                  }}
+                  size="icon"
+                  title="Reload conversation from Convox"
+                  variant="ghost"
+                >
+                  <RefreshCw aria-hidden="true" size={17} />
+                </Button>
+                <div className="inbox-thread-context">
                 <div className="inbox-thread-summary">
-                  <span className={STATUS_CLASSES[conversation.status]}>
-                    {STATUS_LABELS[conversation.status]}
-                  </span>
+                  {["WAITING_CUSTOMER", "RESOLVED", "CLOSED"].includes(conversation.status) && (
+                    <span className={STATUS_CLASSES[conversation.status]}>{STATUS_LABELS[conversation.status]}</span>
+                  )}
                   {needsReply(conversation) && (
-                    <span className="status-pill status-pill--needs-reply">Needs reply</span>
+                    newestUnverifiedReply && !isDemo && !isThreadAccessRevoked ? (
+                      <button type="button" className="status-pill status-pill--needs-reply inbox-review-badge"
+                        aria-controls={`reply-review-${newestUnverifiedReply.id}`}
+                        title="Jump to the reply that needs review"
+                        onClick={() => {
+                          const group = document.getElementById(`reply-review-${newestUnverifiedReply.id}`);
+                          group?.scrollIntoView({ block: "nearest" });
+                          group?.querySelector("button")?.focus({ preventScroll: true });
+                        }}>
+                        Page replied · unverified
+                      </button>
+                    ) : <span className="status-pill status-pill--needs-reply">Needs reply</span>
                   )}
                   {conversation.isReplyOverdue && (
                     <span className="status-pill status-pill--unread">Reply overdue</span>
@@ -1695,45 +2237,9 @@ export function InboxPreview() {
                   {conversation.lastInboundAt && conversation.status === "WAITING_CUSTOMER" && (
                     <span>Waiting since {formatTime(conversation.lastInboundAt)}</span>
                   )}
-                  <span>
-                    {conversation.assignedAgent
-                      ? `Assigned to ${conversation.assignedAgent.fullName || "an agent"}`
-                      : "Unassigned"}
-                  </span>
+                  {replyWindow && <span title={`Ends ${formatTime(replyWindow.endsAt)}`}>{replyWindow.text}</span>}
                 </div>
-              </header>
-
-              <div className="inbox-thread-actions" aria-label="Conversation actions">
-                <div className="inbox-thread-actions__status">
-                  {(["ASSIGNED", "IN_PROGRESS", "WAITING_CUSTOMER"] as ConversationStatus[]).includes(conversation.status) && (
-                    <Button
-                      aria-label="Resolve conversation"
-                      disabled={statusMutation.isPending || isThreadAccessRevoked}
-                      onClick={() => {
-                        setThreadActionFeedback(null);
-                        statusMutation.mutate({ conversationId: conversation.id, status: "RESOLVED" });
-                      }}
-                      variant="outline"
-                    >
-                      {statusMutation.isPending ? "Updating…" : "Resolve"}
-                    </Button>
-                  )}
-                  {conversation.status === "RESOLVED" && isSupervisor && (
-                    <Button
-                      aria-label="Close conversation"
-                      disabled={statusMutation.isPending}
-                      onClick={() => {
-                        setThreadActionFeedback(null);
-                        statusMutation.mutate({ conversationId: conversation.id, status: "CLOSED" });
-                      }}
-                      variant="outline"
-                    >
-                      {statusMutation.isPending ? "Updating…" : "Close"}
-                    </Button>
-                  )}
-                </div>
-
-                {isSupervisor && !isDemo && (
+                  {isSupervisor && !isDemo && (
                   <div className="inbox-thread-actions__assignment">
                     {pageAgentMembershipsQuery.isError ? (
                       <p className="inbox-thread-actions__hint" role="status">
@@ -1743,28 +2249,24 @@ export function InboxPreview() {
                       <>
                         <label className="inbox-thread-assign" htmlFor="inbox-thread-assign-agent">
                           <span>Assign to</span>
-                          <select
+                          <Select
                             aria-label="Assign conversation to agent"
                             disabled={pageAgentMembershipsQuery.isPending || assignmentMutation.isPending}
                             id="inbox-thread-assign-agent"
-                            onChange={(event) => setAssignmentSelection({
+                            onValueChange={(value) => setAssignmentSelection({
                               key: conversation.id,
-                              value: event.target.value,
+                              value,
                             })}
-                            value={
-                              assignmentSelection.key === conversation.id
-                                ? assignmentSelection.value
-                                : conversation.assignedAgentId ?? ""
-                            }
+                            value={selectedAssignmentId}
                           >
-                            <option value="">Choose an agent</option>
+                            <SelectItem value="">Unassigned</SelectItem>
                             {conversation.assignedAgentId &&
                               !pageAgentMembershipsQuery.data?.some(
-                                (membership) => membership.agentId === conversation.assignedAgentId,
+                                (membership) => membership.agentId === conversation.assignedAgentId && membership.isEnabled && membership.agent.user.isActive,
                               ) && (
-                                <option value={conversation.assignedAgentId}>
-                                  Current assignee · {conversation.assignedAgent?.fullName || "Agent"}
-                                </option>
+                                <SelectItem value={conversation.assignedAgentId}>
+                                  <span className="inbox-assignee-name"><span className="inbox-assignee-avatar" aria-hidden="true">{contactInitials(conversation.assignedAgent?.fullName ?? null)}</span>{conversation.assignedAgent?.fullName || "Agent"}</span>
+                                </SelectItem>
                               )}
                             {(pageAgentMembershipsQuery.data ?? [])
                               .filter((membership) => membership.isEnabled && membership.agent.user.isActive)
@@ -1775,34 +2277,21 @@ export function InboxPreview() {
                                   [agent.firstName, agent.lastName].filter(Boolean).join(" ") ||
                                   "Agent";
                                 return (
-                                  <option key={membership.agentId} value={membership.agentId}>
-                                    {name}
-                                  </option>
+                                  <SelectItem key={membership.agentId} value={membership.agentId}>
+                                    <span className="inbox-assignee-name"><span className="inbox-assignee-avatar" aria-hidden="true">{contactInitials(name)}</span>{name}</span>
+                                  </SelectItem>
                                 );
                               })}
-                          </select>
+                          </Select>
                         </label>
                         <Button
                           aria-label="Assign conversation"
-                          disabled={
-                            pageAgentMembershipsQuery.isPending ||
-                            assignmentMutation.isPending ||
-                            !(
-                              assignmentSelection.key === conversation.id
-                                ? assignmentSelection.value
-                                : conversation.assignedAgentId
-                            ) ||
-                            (assignmentSelection.key === conversation.id
-                              ? assignmentSelection.value
-                              : conversation.assignedAgentId) === conversation.assignedAgentId
-                          }
+                          disabled={pageAgentMembershipsQuery.isPending || assignmentMutation.isPending ||
+                            !selectedAssignmentId || selectedAssignmentId === conversation.assignedAgentId}
                           onClick={() => {
-                            const agentId = assignmentSelection.key === conversation.id
-                              ? assignmentSelection.value
-                              : conversation.assignedAgentId;
-                            if (!agentId) return;
+                            if (!selectedAssignmentId) return;
                             setThreadActionFeedback(null);
-                            assignmentMutation.mutate({ conversationId: conversation.id, agentId });
+                            assignmentMutation.mutate({ conversationId: conversation.id, agentId: selectedAssignmentId });
                           }}
                           variant="outline"
                         >
@@ -1811,8 +2300,10 @@ export function InboxPreview() {
                       </>
                     )}
                   </div>
-                )}
-              </div>
+                  )}
+                </div>
+              </header>
+              <p className="sr-only" role="status">{replyReviewAnnouncement}</p>
               {threadActionFeedback?.conversationId === conversation.id && (
                 <p
                   className={threadActionFeedback.kind === "error" ? "inbox-inline-error" : "inbox-thread-action-notice"}
@@ -1822,9 +2313,8 @@ export function InboxPreview() {
                 </p>
               )}
 
-              <div className="inbox-history-toolbar">
-                <span>Message history</span>
-                {messagesQuery.hasNextPage && (
+              {messagesQuery.hasNextPage && (
+                <div className="inbox-history-toolbar">
                   <Button
                     disabled={messagesQuery.isFetchingNextPage}
                     onClick={() => loadOlderMessages()}
@@ -1833,8 +2323,8 @@ export function InboxPreview() {
                   >
                     {messagesQuery.isFetchingNextPage ? "Loading older…" : "Load older messages"}
                   </Button>
-                )}
-              </div>
+                </div>
+              )}
               {isMarkReadError && !isDemo && (
                 <p className="inbox-inline-error" role="alert">
                   Messages could not be marked as read.
@@ -1853,11 +2343,10 @@ export function InboxPreview() {
                 </p>
               )}
 
-              <div
-                aria-label="Conversation message history"
+              <ScrollArea
                 className="inbox-message-list"
-                ref={messageListRef}
-                role="region"
+                viewportRef={messageListRef}
+                viewportProps={{ role: "region", "aria-label": "Conversation message history", tabIndex: 0 }}
               >
                 {messagesQuery.isPending ? (
                   <div className="inbox-state" role="status">
@@ -1879,7 +2368,7 @@ export function InboxPreview() {
                     {messageHistoryErrorStatus === 401 ? (
                       <Button onClick={() => void returnToSignIn()} variant="outline">Sign in again</Button>
                     ) : messageHistoryErrorStatus === 403 || messageHistoryErrorStatus === 404 || messageHistoryErrorStatus === 400 ? (
-                      <Button onClick={() => navigate("/inbox")} variant="outline">Back to inbox</Button>
+                      <Button onClick={() => navigate(inboxLocation("/inbox"))} variant="outline">Back to inbox</Button>
                     ) : (
                       <Button onClick={() => void messagesQuery.refetch()} variant="outline">Retry</Button>
                     )}
@@ -1893,21 +2382,132 @@ export function InboxPreview() {
                   </div>
                 ) : (
                   <ol className="inbox-message-list-items">
-                    {timelineMessages.map((message) => (
-                      <li
-                        className={`inbox-message${message.direction === "OUTBOUND" ? " is-outbound" : " is-inbound"}`}
-                        key={message.id}
-                      >
-                        <div className="inbox-message-bubble">
-                          <span className="inbox-message-sender">{messageSender(message)}</span>
-                          <p>{messageFallback(message)}</p>
-                          <time dateTime={message.sentAt}>{formatTime(message.sentAt)}</time>
-                        </div>
-                      </li>
-                    ))}
+                    {timelineMessages.map((message, index) => {
+                      const note = metaSystemNote(message);
+                      const previous = timelineMessages[index - 1];
+                      const startsDay = !previous || new Date(previous.sentAt).toDateString() !== new Date(message.sentAt).toDateString();
+                      const divider = startsDay && <li className="inbox-message-day">{messageDayLabel(message.sentAt)}</li>;
+
+                      const automationReason = message.replyClassification?.classificationSource === "rule"
+                        ? message.replyClassification.classificationReasons.map((code) => AUTOMATION_REASON_LABELS[code]).find(Boolean)
+                        : undefined;
+                      const automationReasonId = `automation-reason-${message.id}`;
+                      const isPendingReview = message.id === newestUnverifiedReply?.id && !isDemo && !isThreadAccessRevoked;
+                      const canUndoReview = undoReply?.conversationId === conversation.id && undoReply.messageId === message.id;
+                      const templateNameBlank = message.replyClassification?.classificationReasons.includes("UNFILLED_GREETING_PLACEHOLDER");
+
+                      if (note) {
+                        return (
+                          <Fragment key={message.id}>
+                            {divider}
+                            <li className="inbox-system-note">
+                              <span>{note.replace(/\.$/, "")}</span>{" · "}
+                              <time dateTime={message.sentAt} title={formatTime(message.sentAt)}>{messageTimeFormatter.format(new Date(message.sentAt))}</time>
+                            </li>
+                          </Fragment>
+                        );
+                      }
+                      return (
+                        <Fragment key={message.id}>
+                          {divider}
+                          <li
+                            className={`inbox-message${message.direction === "OUTBOUND" ? " is-outbound" : " is-inbound"}`}
+                          >
+                            {message.direction === "INBOUND" && (
+                              <span aria-hidden="true" className="inbox-message-avatar">
+                                {contactInitials(conversation.contact.displayName)}
+                              </span>
+                            )}
+                            <div className="inbox-message-content">
+                              <MessageBody
+                                metadata={demoRoleControls ? null : message.metadata}
+                                messageType={message.messageType}
+                                sender={messageSender(message)}
+                                unverified={message.senderType === "PAGE" && ["unverified", "unknown", "likely_human"].includes(message.replyOrigin ?? "")}
+                                text={message.content}
+                                fallback={messageFallback(message)}
+                                onExpand={openAttachment}
+                              />
+                              <div className="inbox-message-reply-evidence">
+                                <time dateTime={message.sentAt} title={formatTime(message.sentAt)}>{messageTimeFormatter.format(new Date(message.sentAt))}</time>
+                                {message.replyOrigin === "automated" && <>
+                                  <span aria-hidden="true">·</span>
+                                  <span
+                                    className={automationReason ? "inbox-automation-reason" : undefined}
+                                    tabIndex={automationReason ? 0 : undefined}
+                                    aria-describedby={automationReason ? automationReasonId : undefined}
+                                  >
+                                    {message.replyClassification?.classificationSource === "agent"
+                                      ? `Automated · confirmed${message.replyClassification.classifiedByName ? ` by ${message.replyClassification.classifiedByName}` : ""}${message.replyClassification.classifiedAt ? ` · ${messageTimeFormatter.format(new Date(message.replyClassification.classifiedAt))}` : ""}`
+                                      : "Automated (auto-detected)"}
+                                    {automationReason && (
+                                      <span className="inbox-automation-tooltip" id={automationReasonId} role="tooltip">{automationReason}</span>
+                                    )}
+                                  </span>
+                                </>}
+                                {message.replyOrigin === "automated" && !isDemo && !isThreadAccessRevoked && !canUndoReview && <>
+                                  <span aria-hidden="true">·</span>
+                                  <button type="button" className="inbox-automation-override" disabled={decidingReply}
+                                    onClick={() => decideReply({ conversationId: conversation.id, messageId: message.id, decision: "human" })}>
+                                    Not automated?
+                                  </button>
+                                </>}
+                                {message.echoDiagnostics && <details className="inbox-echo-diagnostic">
+                                  <summary>Echo details</summary>
+                                  <span>App ID {message.echoDiagnostics.appId ?? "unavailable"}</span>
+                                </details>}
+                                {message.replyOrigin === "human" && message.senderType === "PAGE" && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>Human · confirmed{message.replyClassification?.classifiedByName ? ` by ${message.replyClassification.classifiedByName}` : ""}{message.replyClassification?.classifiedAt ? ` · ${messageTimeFormatter.format(new Date(message.replyClassification.classifiedAt))}` : ""}</span>
+                                  </>
+                                )}
+                                {canUndoReview && (message.replyOrigin === "human" || message.replyOrigin === "automated") && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <button type="button" className="inbox-automation-override" disabled={decidingReply}
+                                      onClick={() => decideReply({ ...undoReply, decision: "undo" })}>Undo</button>
+                                  </>
+                                )}
+                              </div>
+                              {isPendingReview && (
+                                <div id={`reply-review-${message.id}`} role="group" aria-label="Who sent this?"
+                                  className="inbox-reply-review">
+                                  <span>Who sent this?</span>
+                                  <div className="inbox-reply-review-options">
+                                    <div className="inbox-reply-option">
+                                      <Button type="button" size="small" variant="outline"
+                                        className={`inbox-reply-choice${message.replyOrigin === "likely_human" ? " is-suggested" : ""}`}
+                                        aria-describedby={`reply-human-help-${message.id}`}
+                                        aria-keyshortcuts="H Alt+Shift+H"
+                                        disabled={decidingReply}
+                                        onClick={() => decideReply({ conversationId: conversation.id, messageId: message.id, decision: "human" })}>
+                                        Human reply
+                                      </Button>
+                                      <span className="inbox-reply-option-tooltip" role="tooltip" id={`reply-human-help-${message.id}`}>Marks the customer as answered and clears Reply overdue.</span>
+                                    </div>
+                                    <div className="inbox-reply-option">
+                                      <Button type="button" size="small" variant="outline" className="inbox-reply-choice"
+                                        aria-describedby={`reply-automated-help-${message.id}`}
+                                        aria-keyshortcuts="A Alt+Shift+A"
+                                        disabled={decidingReply}
+                                        onClick={() => decideReply({ conversationId: conversation.id, messageId: message.id, decision: "automated" })}>
+                                        Automated
+                                      </Button>
+                                      <span className="inbox-reply-option-tooltip" role="tooltip" id={`reply-automated-help-${message.id}`}>The customer is still waiting and the deadline keeps running.</span>
+                                    </div>
+                                  </div>
+                                  {templateNameBlank && <span className="inbox-reply-template-hint"><Info aria-hidden="true" size={12} /> Template · name blank</span>}
+                                </div>
+                              )}
+                            </div>
+                          </li>
+                        </Fragment>
+                      );
+                    })}
                   </ol>
                 )}
-              </div>
+              </ScrollArea>
               {messagesQuery.isFetchNextPageError && (
                 <p className="inbox-inline-error" role="alert">
                   Older messages could not be loaded. Try loading them again.
@@ -1939,7 +2539,7 @@ export function InboxPreview() {
                   onSend={(text, file, humanAgentConfirmed) =>
                     sendDraft(text, file, humanAgentConfirmed)
                   }
-                  pageName={conversation.page.name}
+                  sendBlocked={canResubmitMissingAttempt}
                   status={composerStatus}
                   statusMessage={composerStatusMessage}
                 />
@@ -1952,6 +2552,16 @@ export function InboxPreview() {
           </div>
         </Card>
       </div>
+      {viewingAttachment && (
+        <MediaViewer
+          attachment={viewingAttachment}
+          gallery={mediaGallery}
+          onSelect={openAttachment}
+          onClose={() => setMediaViewer(null)}
+          loadOlder={messagesQuery.hasNextPage ? () => loadOlderMessages() : undefined}
+          loadingOlder={messagesQuery.isFetchingNextPage}
+        />
+      )}
     </div>
   );
 }

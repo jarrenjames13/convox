@@ -1,3 +1,4 @@
+import { ScrollArea } from "./ui/scroll-area";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import {
   useCallback,
@@ -254,10 +255,9 @@ export function AgentPagePicker({
               </Button>
             </div>
 
-            <div
-              aria-label="Assigned Pages"
+            <ScrollArea
               className="agent-page-picker__list-scroll"
-              role="group"
+              viewportProps={{ role: "group", "aria-label": "Assigned Pages" }}
             >
               {pages.length === 0 ? (
                 <p className="agent-page-picker__empty">
@@ -296,7 +296,7 @@ export function AgentPagePicker({
                   })}
                 </ul>
               )}
-            </div>
+            </ScrollArea>
 
             <footer className="agent-page-picker__footer">
               <span aria-live="polite" className="agent-page-picker__selection-count">

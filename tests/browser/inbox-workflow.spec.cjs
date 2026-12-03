@@ -100,6 +100,7 @@ function createServer({
   attemptLookupDelayMs = 0,
   sendResponseDelayMs = 0,
 } = {}) {
+  const pageOptions = pages.map((page) => ({ ...page }));
   const selectedPageIds = new Map([[AGENT_ID, [PAGE_ONE_ID]]]);
   const assignments = [];
   const statusChanges = [];
@@ -325,15 +326,19 @@ function createServer({
     if (!user) return error(401, 'AUTH_REQUIRED', 'Sign in is required.');
 
     if (method === 'GET' && path === '/pages') {
-      return { status: 200, body: pages };
+      return { status: 200, body: pageOptions };
+    }
+    if (method === 'GET' && path === '/agents/me/presence') {
+      return { status: 200, body: { userId: user.id, presenceStatus: 'ONLINE', acceptingConversations: true } };
     }
     if (method === 'GET' && path === '/agents/me/inbox-pages') {
       const selected = selectedPageIds.get(user.id) ?? [];
       return {
         status: 200,
         body: {
-          items: pages.map((page) => ({ id: page.id, name: page.name, unreadCount: 1 })),
-          selectedPageIds: selected,
+          items: pageOptions.filter((page) => page.isActive)
+            .map((page) => ({ id: page.id, name: page.name, unreadCount: 1 })),
+          selectedPageIds: selected.filter((id) => pageOptions.some((page) => page.id === id && page.isActive)),
         },
       };
     }
@@ -343,7 +348,8 @@ function createServer({
       return {
         status: 200,
         body: {
-          items: pages.map((page) => ({ id: page.id, name: page.name, unreadCount: 1 })),
+          items: pageOptions.filter((page) => page.isActive)
+            .map((page) => ({ id: page.id, name: page.name, unreadCount: 1 })),
           selectedPageIds: selected,
         },
       };
@@ -469,6 +475,7 @@ function createServer({
             sentAt: '2026-11-28T03:00:00.000Z',
           });
           record.messages.push(sentReply);
+          record.needsReply = false;
         }
         return {
           status: 202,
@@ -515,7 +522,7 @@ function createServer({
         };
       }
       if (method === 'PATCH' && action === 'status') {
-        statusChanges.push({ conversationId: record.id, status: body.status });
+        statusChanges.push({ conversationId: record.id, status: body.status, outcome: body.outcome });
         record.status = body.status;
         record.needsReply = body.status === 'ASSIGNED' || body.status === 'IN_PROGRESS';
         record.resolvedAt = body.status === 'RESOLVED' ? '2026-11-28T03:10:00.000Z' : null;
@@ -552,6 +559,7 @@ function createServer({
 
   return {
     handle,
+    pageOptions,
     assignments,
     listQueries,
     sends,
@@ -569,6 +577,7 @@ async function installSyntheticApi(context, server) {
     await route.fulfill({
       status: response.status,
       contentType: 'application/json',
+      headers: response.headers,
       body: response.body === null ? '' : JSON.stringify(response.body),
     });
   });
@@ -578,7 +587,7 @@ async function installSyntheticApi(context, server) {
 async function signIn(page, username = 'browser-agent') {
   await page.goto('/login');
   await page.getByLabel('Username or email').fill(username);
-  await page.getByLabel('Password').fill('synthetic-password');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page).toHaveURL(/\/inbox(?:\/[^/]+)?$/);
 }
@@ -610,28 +619,93 @@ async function waitForSendStatus(server, index, status) {
     .toBe(status);
 }
 
+test('an empty Inbox updates when a new message arrives with no thread open', async ({ page, context }) => {
+  const server = createServer();
+  const { handle } = server;
+  let showConversations = false;
+  server.handle = async (request) => {
+    const response = await handle(request);
+    if (new URL(request.url()).pathname === '/api/v1/conversations' && !showConversations) {
+      return { ...response, body: { ...response.body, items: [], total: 0 } };
+    }
+    return response;
+  };
+  await installSyntheticApi(context, server);
+
+  const incoming = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  let pollCount = 0;
+  await context.route('**/socket.io/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    let body;
+    if (request.method() === 'POST') {
+      body = 'ok';
+    } else if (!url.searchParams.has('sid')) {
+      body = '0{"sid":"inbox-engine","upgrades":[],"pingInterval":25000,"pingTimeout":20000,"maxPayload":1000000}';
+    } else if (++pollCount === 1) {
+      body = '40/realtime,{"sid":"inbox-socket"}';
+    } else if (pollCount === 2) {
+      body = await incoming.promise;
+    } else {
+      await finish.promise;
+      body = '1';
+    }
+    await route.fulfill({ contentType: 'text/plain', body });
+  });
+
+  try {
+    await signIn(page);
+    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(page.getByText(/No (assigned conversations|conversations match)/)).toBeVisible();
+    await expect.poll(() => pollCount).toBe(2);
+    await expect.poll(() => server.listQueries.length).toBeGreaterThan(1);
+
+    showConversations = true;
+    incoming.resolve(`42/realtime,${JSON.stringify(['message.received', {
+      conversationId: CONVERSATION_ONE_ID,
+      assignedAgentId: AGENT_ID,
+    }])}`);
+
+    await expect(page.getByRole('button', { name: /Synthetic Customer/ })).toBeVisible();
+    await expect(page).toHaveURL(/\/inbox$/);
+  } finally {
+    incoming.resolve('1');
+    finish.resolve();
+  }
+});
+
 test('agent filters assigned work, pages history, replies once, and resolves the conversation', async ({ page, context }) => {
   const server = createServer();
   await installSyntheticApi(context, server);
   await signIn(page);
 
   await expect(page.getByRole('button', { name: /Synthetic Customer/ })).toBeVisible();
-  await page.selectOption('#inbox-status-filter', 'ASSIGNED');
+  const statusFilter = page.getByRole('combobox', { name: 'Status' });
+  await statusFilter.press('Enter');
+  await expect(page.getByRole('listbox')).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
   await expect.poll(() => server.listQueries.at(-1)?.status).toBe('ASSIGNED');
+  await expect(statusFilter).toBeFocused();
   await page.getByRole('button', { name: 'Needs reply', exact: true }).click();
   await expect.poll(() => server.listQueries.at(-1)?.needsReplyOnly).toBe('true');
+  await page.getByRole('button', { name: 'Unread', exact: true }).click();
+  await expect.poll(() => server.listQueries.at(-1)).toMatchObject({ unreadOnly: 'true' });
+  expect(server.listQueries.at(-1)?.needsReplyOnly).toBeUndefined();
 
   await page.getByRole('button', { name: 'Filter Pages: Convox Support' }).click();
   await page.getByRole('checkbox', { name: 'Select Convox Sales; 1 unread conversations' }).check();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect.poll(() => server.listQueries.at(-1)?.pageIds).toEqual([]);
-  await page.selectOption('#inbox-status-filter', '');
-  await page.getByRole('button', { name: 'Needs reply', exact: true }).click();
+  await statusFilter.click();
+  await page.getByRole('option', { name: 'All statuses', exact: true }).click();
+  await page.getByRole('button', { name: 'All', exact: true }).click();
   await expect(page.getByRole('button', { name: /Sales Customer/ })).toBeVisible();
 
   await page.getByRole('button', { name: /Synthetic Customer/ }).click();
   await expect(page.getByRole('heading', { name: 'Synthetic Customer' })).toBeVisible();
-  await expect(page.getByText('Replying as Convox Support')).toBeVisible();
+  await expect(page.getByText('via Convox Support')).toBeVisible();
   const history = page.getByRole('region', { name: 'Conversation message history' });
   await expect(history.getByText('Latest customer question', { exact: true })).toBeVisible();
   await waitForReplyEligibility(page, server);
@@ -641,22 +715,552 @@ test('agent filters assigned work, pages history, replies once, and resolves the
   await page.getByRole('button', { name: 'Load older messages' }).click();
   await expect(history.getByText('Earlier customer question', { exact: true })).toBeVisible();
 
-  const reply = 'Thanks for contacting Convox Support.';
-  await page.getByLabel('Reply message').fill(reply);
+  const draft = page.getByLabel('Reply message');
+  await draft.fill('Thanks for contacting Convox Support.');
+  await draft.press('Shift+Enter');
+  await draft.pressSequentially('How can we help?');
+  const reply = 'Thanks for contacting Convox Support.\nHow can we help?';
+  await expect(draft).toHaveValue(reply);
   await expect(page.getByRole('button', { name: 'Send reply' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Send reply' }).click();
+  await draft.press('Enter');
   await waitForSendStatus(server, 0, 'SENT');
   await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(history.getByText(reply, { exact: true })).toHaveCount(1);
   expect(server.sends).toHaveLength(1);
   expect(server.sends[0].text).toBe(reply);
 
-  await page.getByRole('button', { name: 'Resolve conversation' }).click();
+  await expect(
+    page.getByRole('region', { name: 'Selected conversation details and history' })
+      .getByText('Needs reply', { exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click();
   await expect.poll(() => server.statusChanges.at(-1)?.status).toBe('RESOLVED');
   await expect(
     page.getByRole('region', { name: 'Selected conversation details and history' })
       .getByText('Resolved', { exact: true }),
   ).toBeVisible();
+});
+
+test('requires a resolution outcome and confirms supervisor close before reopening', async ({ page, context }) => {
+  const server = createServer();
+  await installSyntheticApi(context, server);
+  await signIn(page, 'browser-supervisor');
+  await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
+
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click();
+  const resolve = page.getByRole('dialog', { name: 'Resolve this inquiry?' });
+  await expect(resolve.getByRole('button', { name: 'Resolve inquiry' })).toBeDisabled();
+  await resolve.getByRole('radio', { name: 'No response' }).check();
+  await resolve.getByRole('button', { name: 'Resolve inquiry' }).click();
+  await expect.poll(() => server.statusChanges.at(-1)).toMatchObject({
+    status: 'RESOLVED',
+    outcome: 'No response',
+  });
+
+  const close = page.getByRole('button', { name: 'Close conversation', exact: true });
+  await close.click();
+  const confirmation = page.getByRole('dialog', { name: 'Close this conversation?' });
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  expect(server.statusChanges).toHaveLength(1);
+  await close.click();
+  await confirmation.getByRole('button', { name: 'Close conversation' }).click();
+  await expect.poll(() => server.statusChanges.at(-1)?.status).toBe('CLOSED');
+
+  await page.getByRole('button', { name: 'Reopen', exact: true }).click();
+  await expect.poll(() => server.statusChanges.at(-1)?.status).toBe('UNASSIGNED');
+});
+
+test('confirms a Business Suite reply without sending another message', async ({ page, context }) => {
+  const server = createServer();
+  const { handle } = server;
+  const externalId = '00000000-0000-4000-8000-000000000077';
+  const detailPath = `/api/v1/conversations/${CONVERSATION_ONE_ID}`;
+  let confirmed = false;
+  server.handle = async (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === `${detailPath}/messages/${externalId}/confirm-human-reply` && request.method() === 'POST') {
+      confirmed = true;
+      const detail = await handle({ url: () => request.url().split('/messages/')[0], method: () => 'GET', headers: () => request.headers() });
+      return { ...detail, body: { ...detail.body, needsReply: false } };
+    }
+    const response = await handle(request);
+    if (path === detailPath && confirmed) return { ...response, body: { ...response.body, needsReply: false } };
+    if (path === `${detailPath}/messages` && request.method() === 'GET') {
+      const example = response.body.items[0];
+      return { ...response, body: { ...response.body, items: [...response.body.items, {
+        ...example,
+        id: externalId,
+        senderType: 'PAGE',
+        direction: 'OUTBOUND',
+        sentAt: '2026-11-28T04:00:00.000Z',
+        content: 'I checked the schedule in Business Suite.',
+        replyOrigin: confirmed ? 'human' : 'unknown',
+        replyClassification: confirmed
+          ? { classificationSource: 'agent', classificationReasons: [], classifiedByName: 'Browser Agent', classifiedAt: '2026-11-28T04:05:00.000Z' }
+          : { classificationSource: 'rule', classificationReasons: ['UNFILLED_GREETING_PLACEHOLDER'] },
+      }] } };
+    }
+    return response;
+  };
+  await installSyntheticApi(context, server);
+  await signIn(page);
+  await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
+  await expect(page.getByText('Page replied · unverified', { exact: true })).toBeVisible();
+  const review = page.getByRole('group', { name: 'Who sent this?' });
+  const human = review.getByRole('button', { name: 'Human reply' });
+  await expect(review.getByRole('button', { name: 'Automated' })).toBeEnabled();
+  await expect(review.getByText('Template · name blank')).toBeVisible();
+  await page.getByRole('button', { name: 'Page replied · unverified' }).click();
+  await expect(human).toBeFocused();
+  await expect(review.getByRole('tooltip', { name: 'Marks the customer as answered and clears Reply overdue.' })).toBeVisible();
+  await human.press('h');
+  await expect(page.getByText(/Human · confirmed by Browser Agent/)).toBeVisible();
+  await expect(page.locator('.inbox-message-reply-evidence').getByRole('button', { name: 'Undo' })).toBeVisible();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByText('Page replied · unverified', { exact: true })).toHaveCount(0);
+  expect(server.sends).toHaveLength(0);
+});
+
+test('filters the review queue and marks selected Page replies automated', async ({ page, context }) => {
+  const server = createServer();
+  const { handle } = server;
+  const externalId = '00000000-0000-4000-8000-000000000078';
+  const decisions = [];
+  const filteredRequests = [];
+  server.handle = async (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/conversations/reply-review/bulk")) {
+      decisions.push(request.postDataJSON());
+      return { status: 200, body: { succeeded: request.postDataJSON().targets } };
+    }
+    const response = await handle(request);
+    if (url.pathname.endsWith('/conversations') && url.searchParams.get('unverifiedPageRepliesOnly') === 'true') {
+      filteredRequests.push(url.searchParams.get('needsReplyOnly'));
+      const item = response.body.items.find((row) => row.id === CONVERSATION_ONE_ID);
+      return { ...response, body: {
+        ...response.body,
+        items: item && !decisions.length ? [{ ...item, replyReviewMessageId: externalId, replyReviewVerdict: 'likely_human' }] : [],
+        total: item && !decisions.length ? 1 : 0,
+      } };
+    }
+    if (url.pathname.endsWith('/conversations')) {
+      return { ...response, body: { ...response.body, unverifiedReplyTotal: decisions.length ? 0 : 1 } };
+    }
+    return response;
+  };
+  await installSyntheticApi(context, server);
+  await signIn(page, 'browser-supervisor');
+  const chip = page.getByRole('button', { name: /Unverified replies/ });
+  await expect(chip).toHaveText('Unverified replies · 1');
+  await page.getByRole('button', { name: 'Needs reply', exact: true }).click();
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Needs reply', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/filter=unverified/);
+  await expect(page.getByText('Likely human', { exact: true })).toBeVisible();
+  expect(filteredRequests).toContain('true');
+  await page.getByRole('button', { name: 'Select all 1 in this view' }).click();
+  await expect(page.getByRole('checkbox', { name: /Select reply from Synthetic Customer/ })).toBeChecked();
+  await page.getByRole('button', { name: 'Mark as automated', exact: true }).click();
+  await expect(page.getByText('1 of 1 replies updated.')).toBeVisible();
+  await expect(page.getByText('All Page replies verified ✓')).toBeVisible();
+  await expect(chip).toHaveText('Unverified replies · 0');
+  await chip.click();
+  await expect(page.getByRole('button', { name: 'Needs reply', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).not.toHaveURL(/filter=unverified/);
+  expect(decisions).toEqual([{ decision: 'automated', targets: [{ conversationId: CONVERSATION_ONE_ID, messageId: externalId }] }]);
+  expect(server.sends).toHaveLength(0);
+});
+
+test('renders Messenger webhook images, history videos and document cards', async ({ page, context }) => {
+  const server = createServer();
+  const { handle } = server;
+  const host = 'https://attachments.example.test';
+  await context.route(`${host}/**`, (route) => route.fulfill({
+    status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160"><rect width="400" height="160" fill="#a22"/></svg>',
+  }));
+  server.handle = async (request) => {
+    const response = await handle(request);
+    if (new URL(request.url()).pathname.endsWith('/conversations') && response.body.items?.length >= 2) {
+      const [first, second, ...rest] = response.body.items;
+      return { ...response, body: { ...response.body, tabCounts: { unread: 1, needsReply: 2, overdue: 0 }, items: [
+        { ...first, messages: [{ ...first.messages[0], content: null, messageType: 'STICKER' }] },
+        { ...second, messages: [{ ...second.messages[0], content: null, messageType: 'IMAGE' }] },
+        { ...first, id: `${first.id}-auto-preview`, contact: { ...first.contact, displayName: 'Automated Preview Customer' }, messages: [{ ...first.messages[0], content: 'Which course would you like?', replyOrigin: 'automated' }] },
+        ...rest,
+      ] } };
+    }
+    if (new URL(request.url()).searchParams.has('before')) return response;
+    if (!new URL(request.url()).pathname.endsWith('/messages') || !response.body.items?.length) return response;
+    const [first, ...remaining] = response.body.items;
+    return { ...response, body: { ...response.body, items: [{
+      ...first,
+      metadata: { attachments: [
+        { type: 'image', name: 'Sample screenshot', payload: { url: `${host}/photo.png` } },
+        { name: 'Sample recording', video_data: { url: `${host}/video.mp4` } },
+        { name: 'Enrollment guide.pdf', file_url: `${host}/guide.pdf` },
+        { name: 'Unsafe link', type: 'file', payload: { url: 'javascript:alert(1)' } },
+      ] },
+    }, {
+      ...first, id: `${first.id}-sticker`, content: null, messageType: 'STICKER',
+      metadata: { sticker: `${host}/sticker.png`, attachments: { data: [{ image_data: { url: `${host}/duplicate-sticker.png` } }] } },
+    }, {
+      ...first, id: `${first.id}-emoji`, content: '👍🏽', messageType: 'TEXT', metadata: null,
+    }, ...[
+      { content: 'Lead stage set to Qualified', metadata: null },
+      { content: 'Sample Agent assigned this conversation to Alex Agent.', metadata: null },
+      { content: 'Sample Customer replied to an ad.', metadata: null, replyOrigin: 'system' },
+      { content: 'Ginawa ng Facebook ang chat na ito dahil nag-comment si Sample Customer sa iyong post.', metadata: { tags: { data: [{ name: 'source:pages:private_reply' }] } }, replyOrigin: 'system', direction: 'INBOUND', senderType: 'CUSTOMER' },
+      { content: 'Your conversation was updated.', metadata: { tags: { data: [{ name: 'admin_text' }] } } },
+    ].map((note, index) => ({
+      ...first, id: `${first.id}-note-${index}`, direction: 'OUTBOUND', senderType: 'PAGE', ...note,
+    })), {
+      ...first, id: `${first.id}-customer-quote`, content: 'Lead stage set to Qualified',
+      direction: 'INBOUND', senderType: 'CUSTOMER', metadata: null,
+    }, {
+      ...first, id: `${first.id}-automated`, direction: 'OUTBOUND', senderType: 'PAGE',
+      content: 'Which course would you like to pursue?', metadata: null, replyOrigin: 'automated',
+      replyClassification: { classificationSource: 'rule', classificationReasons: ['PRECEDES_FIRST_INBOUND'] },
+    }, ...remaining] } };
+  };
+
+  await installSyntheticApi(context, server);
+  await signIn(page, 'browser-supervisor');
+  await expect(page.getByRole('button', { name: 'Needs reply', exact: true })).toHaveAccessibleDescription('2 conversations');
+  await expect(page.getByText('Auto: Which course would you like?', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sent a sticker', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sent a photo', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /Synthetic Customer/ }).click();
+  const thread = page.getByRole('region', { name: 'Conversation message history' });
+  await expect(thread.locator('.inbox-message-day').first()).toBeVisible();
+  await expect(page.locator('.inbox-thread-header').getByRole('combobox', { name: 'Assign conversation to agent' })).toBeVisible();
+
+  await expect(thread.getByRole('img', { name: 'Sample screenshot' })).toHaveAttribute('src', `${host}/photo.png`);
+  const notes = thread.locator('.inbox-system-note');
+  await expect(notes).toHaveCount(5);
+  await expect(notes.getByText('Sample Customer replied to an ad', { exact: true })).toBeVisible();
+  await expect(notes.getByText(/Ginawa ng Facebook ang chat na ito/)).toBeVisible();
+  await expect(notes.getByText('Lead stage set to Qualified')).toBeVisible();
+  await expect(notes.getByText('Sample Agent assigned this conversation to Alex Agent', { exact: true })).toBeVisible();
+  await expect(thread.locator('.inbox-message-bubble').getByText('Lead stage set to Qualified')).toBeVisible();
+  const explanation = thread.locator('.inbox-automation-reason');
+  await expect(explanation).toHaveAccessibleDescription(
+    'Sent before or at the same time as the customer’s first message.',
+  );
+  await explanation.hover();
+  await expect(thread.getByRole('tooltip')).toBeVisible();
+  const override = thread.getByRole('button', { name: 'Not automated?' });
+  await expect(override).toHaveCSS('min-height', '24px');
+  await override.focus();
+  await expect(override).toBeFocused();
+  const sticker = thread.locator('.message-sticker');
+  await expect(sticker).toHaveCount(1);
+  await expect(sticker).toHaveAttribute('src', `${host}/sticker.png`);
+  await expect(thread.locator('.inbox-message-bubble img')).toHaveCount(0);
+  await expect(thread.locator('.inbox-standalone-emoji')).toHaveText('👍🏽');
+
+  await expect(thread.locator('video[controls]')).toHaveAttribute('src', `${host}/video.mp4`);
+  await expect(thread.getByRole('link', { name: 'Enrollment guide.pdf' })).toHaveAttribute('href', `${host}/guide.pdf`);
+  await expect(thread.getByRole('link', { name: 'Unsafe link' })).toHaveCount(0);
+  const inboxUrl = page.url();
+  const expandImage = thread.getByRole('button', { name: 'Expand Sample screenshot' });
+  await expandImage.click();
+  const imageViewer = page.getByRole('dialog', { name: 'Sample screenshot' });
+  await expect(imageViewer.getByRole('img')).toHaveAttribute('src', `${host}/photo.png`);
+  await expect(imageViewer.getByRole('button', { name: 'Close media viewer' })).toBeFocused();
+  await expect(imageViewer.getByText('1 / 2')).toBeVisible();
+  const image = imageViewer.getByRole('img', { name: 'Sample screenshot' });
+  await expect.poll(async () => (await image.boundingBox()).width).toBeGreaterThan(400);
+  const fitted = await image.boundingBox();
+  await expect(imageViewer.getByRole('button', { name: 'Fit to screen' })).toHaveAttribute('aria-pressed', 'true');
+  await imageViewer.getByRole('button', { name: 'Actual size (100%)' }).click();
+  await expect.poll(async () => Math.round((await image.boundingBox()).width)).toBe(400);
+  await page.keyboard.press('+');
+  await expect.poll(async () => Math.round((await image.boundingBox()).width)).toBe(600);
+  await page.keyboard.press('-');
+  await expect.poll(async () => Math.round((await image.boundingBox()).width)).toBe(400);
+  await page.keyboard.press('0');
+  await expect.poll(async () => Math.round((await image.boundingBox()).width)).toBe(Math.round(fitted.width));
+
+  await imageViewer.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(async () => (await image.boundingBox()).width).toBeGreaterThan(fitted.width);
+  const stage = imageViewer.locator('.message-media-pan');
+  const beforePan = await stage.evaluate((element) => element.scrollLeft);
+  const stageBounds = await stage.boundingBox();
+  await page.mouse.move(stageBounds.x + stageBounds.width / 2, stageBounds.y + stageBounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(stageBounds.x + stageBounds.width / 2 - 60, stageBounds.y + stageBounds.height / 2);
+  await page.mouse.up();
+  await expect.poll(() => stage.evaluate((element) => element.scrollLeft)).toBeGreaterThan(beforePan);
+  await imageViewer.getByRole('button', { name: 'Fit to screen' }).click();
+  await expect.poll(async () => Math.round((await image.boundingBox()).width)).toBe(Math.round(fitted.width));
+
+  const close = await imageViewer.getByRole('button', { name: 'Close media viewer' }).boundingBox();
+  expect(close.x + close.width).toBeGreaterThan(page.viewportSize().width - 24);
+  const download = page.waitForEvent('download');
+  await imageViewer.getByRole('button', { name: 'Download media' }).click();
+  expect((await download).suggestedFilename()).toBe('photo.png');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('dialog', { name: 'Sample recording' }).locator('video[controls]')).toBeVisible();
+  await page.getByRole('button', { name: 'View Sample screenshot (1)' }).click();
+  await expect(imageViewer).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(expandImage).toBeFocused();
+  await thread.getByRole('button', { name: 'Expand Sample recording' }).click();
+  const videoViewer = page.getByRole('dialog', { name: 'Sample recording' });
+  await expect(videoViewer.locator('video[controls]')).toHaveAttribute('src', `${host}/video.mp4`);
+  await videoViewer.getByRole('button', { name: 'Close media viewer' }).click();
+  await expect(videoViewer).toHaveCount(0);
+  await expect(page).toHaveURL(inboxUrl);
+  expect(context.pages()).toHaveLength(1);
+
+  await page.setViewportSize({ width: 390, height: 720 });
+  await expandImage.click();
+  await expect.poll(async () => (await image.boundingBox()).width).toBeGreaterThan(250);
+  const touch = await context.newCDPSession(page);
+  await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+  const bounds = await image.boundingBox();
+  const x = Math.round(bounds.x + bounds.width / 2);
+  const y = Math.round(bounds.y + bounds.height / 2);
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x - 30, y, id: 0 }, { x: x + 30, y, id: 1 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 70, y, id: 0 }, { x: x + 70, y, id: 1 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(async () => (await image.boundingBox()).width).toBeGreaterThan(bounds.width);
+  await imageViewer.getByRole('button', { name: 'Fit to screen' }).click();
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + 70, y, id: 0 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 70, y, id: 0 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(videoViewer).toBeVisible();
+  await videoViewer.getByRole('button', { name: 'Previous media' }).click();
+  await expect(imageViewer).toBeVisible();
+  await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await touch.detach();
+  const mobileStage = await stage.boundingBox();
+  await page.mouse.click(mobileStage.x + 3, mobileStage.y + 3);
+  await expect(imageViewer).toHaveCount(0);
+  await expect(page.getByLabel('Attach media')).toHaveAttribute('accept', /\.pdf,\.docx/);
+});
+
+test('a crowded Inbox keeps the sidebar, conversation list, and composer within the viewport', async ({ page, context }) => {
+  const server = createServer();
+  const { handle } = server;
+  server.handle = async (request) => {
+    const response = await handle(request);
+    if (new URL(request.url()).pathname !== '/api/v1/conversations' || response.status !== 200) {
+      return response;
+    }
+    const items = response.body.items;
+    if (!items.length) return response;
+    const extra = Array.from({ length: 28 }, (_, index) => ({
+      ...items[0],
+      id: `extra-conversation-${index}`,
+      contact: { ...items[0].contact, displayName: `Additional customer ${index} ${'LongName'.repeat(20)}` },
+    }));
+    return { ...response, body: { ...response.body, items: [...items, ...extra], total: items.length + extra.length } };
+  };
+  await installSyntheticApi(context, server);
+  await page.setViewportSize({ width: 900, height: 650 });
+  await signIn(page, 'browser-supervisor');
+  await page.getByRole('button', { name: /Synthetic Customer/ }).click();
+  await expect(page.getByLabel('Reply message')).toBeVisible();
+
+  const conversationList = page.locator('.inbox-list-scroll');
+  const thumb = conversationList.locator('.scroll-area__thumb');
+  await expect(thumb).toBeVisible();
+  const thumbBounds = await thumb.boundingBox();
+  const thumbX = thumbBounds.x + thumbBounds.width / 2;
+  const thumbY = thumbBounds.y + thumbBounds.height / 2;
+  await page.mouse.move(thumbX, thumbY);
+  await page.mouse.down();
+  await page.mouse.move(thumbX, thumbY + 50);
+  await page.mouse.up();
+  const listViewport = conversationList.locator('[data-radix-scroll-area-viewport]');
+  await expect.poll(() => listViewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+
+  for (const viewport of [{ width: 900, height: 650 }, { width: 1440, height: 900 }, { width: 320, height: 650 }]) {
+    await page.setViewportSize(viewport);
+    const bounds = await page.locator('.inbox-layout').evaluate((layout) => {
+      const pane = layout.getBoundingClientRect();
+      const composer = layout.querySelector('.reply-composer').getBoundingClientRect();
+      const sidebar = document.querySelector('.sidebar').getBoundingClientRect();
+      const list = layout.querySelector('.inbox-list-scroll [data-radix-scroll-area-viewport]');
+      return {
+        pageWidth: document.documentElement.scrollWidth,
+        pageHeight: document.documentElement.scrollHeight,
+        sidebarBottom: Math.ceil(sidebar.bottom),
+        workspaceRight: Math.ceil(pane.right),
+        workspaceBottom: Math.ceil(pane.bottom),
+        composerRight: Math.ceil(composer.right),
+        composerBottom: Math.ceil(composer.bottom),
+        listScrolls: list.scrollHeight > list.clientHeight,
+      };
+    });
+    expect(bounds, JSON.stringify(bounds)).toMatchObject({
+      pageWidth: viewport.width,
+      pageHeight: viewport.height,
+    });
+    expect(bounds.workspaceRight).toBeLessThanOrEqual(viewport.width);
+    expect(bounds.workspaceBottom).toBeLessThanOrEqual(viewport.height);
+    expect(bounds.composerRight).toBeLessThanOrEqual(bounds.workspaceRight);
+    expect(bounds.composerBottom).toBeLessThanOrEqual(bounds.workspaceBottom);
+    if (viewport.width > 760) {
+      expect(bounds.sidebarBottom).toBe(viewport.height);
+      expect(bounds.listScrolls).toBe(true);
+    }
+  }
+});
+
+test('only active Pages are available and refreshing clears a deactivated Page filter', async ({ page, context }) => {
+  const server = createServer();
+  server.pageOptions.push({ ...server.pageOptions[1], id: 'inactive-page', name: 'Inactive Page', isActive: false });
+  server.pageOptions.push(...Array.from({ length: 12 }, (_, index) => ({
+    ...server.pageOptions[1],
+    id: `additional-page-${index}`,
+    name: `Additional Page ${index + 1}`,
+  })));
+  await installSyntheticApi(context, server);
+  await signIn(page, 'browser-supervisor');
+
+  const pageFilter = page.getByRole('combobox', { name: 'Facebook Page' });
+  await pageFilter.click();
+  const options = page.getByRole('listbox');
+  await expect(options.getByRole('option', { name: 'Convox Support' })).toBeVisible();
+  await expect(options.getByRole('option', { name: 'Inactive Page' })).toHaveCount(0);
+  await expect(options.locator('.scroll-area__thumb')).toBeVisible();
+  await page.keyboard.press('End');
+  const lastOption = options.getByRole('option', { name: 'Additional Page 12' });
+  await expect(lastOption).toBeFocused();
+  await expect(lastOption).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(pageFilter).toBeFocused();
+  await pageFilter.click();
+  await options.getByRole('option', { name: 'Convox Sales' }).click();
+  await expect.poll(() => server.listQueries.at(-1)?.pageId).toBe(PAGE_TWO_ID);
+
+  server.pageOptions[1].isActive = false;
+  await page.getByRole('button', { name: 'Refresh inbox' }).click();
+  await expect(pageFilter).toHaveText('All active Pages');
+  await expect.poll(() => server.listQueries.at(-1)?.pageId).toBeUndefined();
+  await pageFilter.click();
+  await expect(options.getByRole('option', { name: 'Convox Sales' })).toHaveCount(0);
+});
+
+test('a phone shows a compact conversation list and a full-height thread with a fixed composer', async ({ page, context }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  const server = createServer();
+  await installSyntheticApi(context, server);
+  await signIn(page);
+
+  const row = page.getByRole('button', { name: /Synthetic Customer/ });
+  await expect(row).toBeVisible();
+  const contact = await row.getByText('Synthetic Customer', { exact: true }).boundingBox();
+  const time = await row.locator('time').boundingBox();
+  expect(Math.abs(contact.y - time.y)).toBeLessThan(5);
+  expect((await row.boundingBox()).height).toBeLessThan(75);
+  await row.click();
+  const thread = page.getByRole('region', { name: 'Selected conversation details and history' });
+  await expect(thread.getByRole('heading', { name: 'Synthetic Customer' })).toBeVisible();
+  await expect(thread.getByRole('button', { name: 'Resolve' })).toBeVisible();
+  await expect(thread.getByRole('button', { name: 'Refresh conversation' })).toBeVisible();
+  await expect(page.locator('.topbar')).toBeHidden();
+  await expect(page.getByRole('button', { name: /Synthetic Customer/ })).toBeHidden();
+  const history = thread.getByRole('region', { name: 'Conversation message history' });
+  await expect(history.getByText('Latest customer question')).toBeVisible();
+  const send = thread.getByRole('button', { name: 'Send reply' });
+  const inputBox = await thread.getByLabel('Reply message').boundingBox();
+  const sendBox = await send.boundingBox();
+  expect(inputBox.y).toBe(sendBox.y);
+  expect(sendBox.x + sendBox.width).toBeLessThanOrEqual(375);
+  expect(sendBox.y + sendBox.height).toBeGreaterThan(630);
+  expect(sendBox.y + sendBox.height).toBeLessThanOrEqual(667);
+  await history.evaluate((element) => { element.scrollTop = 0; });
+  expect((await send.boundingBox()).y).toBe(sendBox.y);
+
+  await thread.getByLabel('Reply message').evaluate((textarea) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(['synthetic image'], 'pasted.png', { type: 'image/png' }));
+    textarea.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true }));
+  });
+  await expect(thread.getByText(/pasted\.png/)).toBeVisible();
+  await thread.getByRole('button', { name: 'Remove attachment' }).click();
+  await thread.locator('.reply-composer').evaluate((composer) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['synthetic image'], 'dropped.png', { type: 'image/png' }));
+    composer.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+  });
+  await expect(thread.getByText(/dropped\.png/)).toBeVisible();
+
+  await thread.getByRole('button', { name: 'Back to conversations' }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page.getByRole('button', { name: /Synthetic Customer/ })).toBeVisible();
+});
+
+test('expands the mobile draft and keeps attachment and saved reply tools accessible', async ({ page, context }) => {
+  await page.setViewportSize({ width: 400, height: 740 });
+  const server = createServer();
+  await installSyntheticApi(context, server);
+  await signIn(page);
+  await page.getByRole('button', { name: /Synthetic Customer/ }).click();
+
+  const textbox = page.getByLabel('Reply message');
+  const attach = page.getByRole('button', { name: 'Attach a file', exact: true });
+  const tools = page.getByRole('button', { name: 'Message tools', exact: true });
+  await expect(attach).toBeVisible();
+  const empty = await textbox.boundingBox();
+
+  await textbox.fill('First line.\nSecond line.\nThird line.');
+  await expect(attach).toBeHidden();
+  await expect(tools).toBeVisible();
+  await expect.poll(async () => (await textbox.boundingBox()).width).toBeGreaterThan(empty.width + 25);
+  await expect.poll(async () => (await textbox.boundingBox()).height).toBeGreaterThan(empty.height + 15);
+  await expect(page.getByRole('button', { name: 'Choose emoji' })).toBeVisible();
+
+  await tools.click();
+  const popup = page.getByRole('group', { name: 'Message tools' });
+  await expect(popup.getByRole('button', { name: 'Attach media' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(popup).toHaveCount(0);
+  await expect(tools).toBeFocused();
+
+  const draftBeforeQuickReplies = await textbox.boundingBox();
+  await tools.click();
+  await popup.getByRole('button', { name: 'Quick replies' }).click();
+  const quickReplies = page.getByRole('dialog', { name: 'Saved quick replies' });
+  await expect(quickReplies).toBeVisible();
+  const panel = await quickReplies.boundingBox();
+  const draftWithQuickReplies = await textbox.boundingBox();
+  expect(panel.y + panel.height).toBeLessThan(draftWithQuickReplies.y);
+  expect(draftWithQuickReplies.width).toBeCloseTo(draftBeforeQuickReplies.width, 0);
+  expect(draftWithQuickReplies.height).toBeCloseTo(draftBeforeQuickReplies.height, 0);
+  await page.keyboard.press('Escape');
+  await expect(textbox).toBeFocused();
+  await tools.click();
+  const chooser = page.waitForEvent('filechooser');
+  await popup.getByRole('button', { name: 'Attach media' }).click();
+  await (await chooser).setFiles({ name: 'sample.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF') });
+  await expect(page.getByText(/sample\.pdf/)).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await textbox.fill('');
+  const composerRow = page.locator(".reply-composer__row");
+  const desktopDraft = await textbox.boundingBox();
+  const desktopRow = await composerRow.boundingBox();
+  await page.getByRole('button', { name: 'Insert a saved reply' }).click();
+  await expect(quickReplies).toBeVisible();
+  const desktopPanel = await quickReplies.boundingBox();
+  const searchField = await quickReplies.getByRole('searchbox').boundingBox();
+  const leftInset = searchField.x - desktopPanel.x;
+  const rightInset = desktopPanel.x + desktopPanel.width - searchField.x - searchField.width;
+  expect(leftInset).toBeGreaterThan(0);
+  expect(rightInset).toBeCloseTo(leftInset, 0);
+  const desktopDraftWithPopup = await textbox.boundingBox();
+  expect(desktopPanel.y + desktopPanel.height).toBeLessThan(desktopDraftWithPopup.y);
+  const desktopRowWithPopup = await composerRow.boundingBox();
+  const desktopControlsGrowth =
+    (desktopRowWithPopup.width - desktopDraftWithPopup.width) - (desktopRow.width - desktopDraft.width);
+  expect(desktopControlsGrowth).toBeLessThan(4);
+  expect(server.sends).toHaveLength(0);
 });
 
 test('supervisor transfers a conversation and the former agent loses thread access', async ({ context }) => {
@@ -673,7 +1277,8 @@ test('supervisor transfers a conversation and the former agent loses thread acce
   await expect(supervisorPage.getByRole('button', { name: /Synthetic Customer/ })).toBeVisible();
   await supervisorPage.getByRole('button', { name: /Synthetic Customer/ }).click();
   await expect(supervisorPage.getByRole('heading', { name: 'Synthetic Customer' })).toBeVisible();
-  await supervisorPage.getByLabel('Assign conversation to agent').selectOption(SECOND_AGENT_ID);
+  await supervisorPage.getByRole('combobox', { name: 'Assign conversation to agent' }).click();
+  await supervisorPage.getByRole('option', { name: 'Second Agent', exact: true }).click();
   await supervisorPage.getByRole('button', { name: 'Assign conversation' }).click();
   await expect.poll(() => server.assignments).toHaveLength(1);
   expect(server.assignments[0]).toEqual({
@@ -694,7 +1299,9 @@ test('server reply eligibility shows a reason and disables sending after the rep
   await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
 
   await waitForReplyEligibility(page, server, false);
-  await expect(page.getByText('The Messenger reply window has expired.')).toBeVisible();
+  await expect(page.getByText(/The Messenger reply window has expired/)).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Reply message' })).toBeDisabled();
+  await expect(page.getByPlaceholder('24-hour reply window expired')).toBeVisible();
   expect(server.sends).toHaveLength(0);
 });
 
@@ -734,10 +1341,10 @@ test('requires and sends fresh Human Agent confirmation for a failed reply retry
     name: /manual, non-promotional support reply/i,
   });
   await expect(reloadedConfirmation).toBeChecked({ checked: false });
-  await expect(page.getByRole('button', { name: 'Retry' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeDisabled();
   await reloadedConfirmation.check();
-  await expect(page.getByRole('button', { name: 'Retry' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
 
   await waitForSendStatus(server, 1, 'SENT');
   expect(server.sends.map((send) => send.humanAgentConfirmed)).toEqual([true, true]);
@@ -787,6 +1394,41 @@ test('shows a pending state and keeps Send disabled while Meta delivery is unres
   expect(server.sends[0].text).toBe(reply);
 });
 
+test('selects a Facebook emoji without submitting the reply', async ({ page, context }) => {
+  const server = createServer({ sendStatuses: ['SENT'] });
+  await installSyntheticApi(context, server);
+  await signIn(page);
+  await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
+  await waitForReplyEligibility(page, server);
+
+  const draft = page.getByLabel('Reply message');
+  const picker = page.getByRole('dialog', { name: 'Emoji picker' });
+  const choose = page.getByRole('button', { name: 'Choose emoji' });
+  const thumbsUp = picker.getByRole('button', { name: '👍', exact: true });
+  await draft.fill('Existing draft ');
+  await choose.click();
+  const search = picker.getByPlaceholder('Search');
+  await search.fill('thumbs up');
+  await expect(thumbsUp).toBeVisible();
+  await search.focus();
+  await page.keyboard.down('Enter');
+  await expect(draft).toHaveValue('Existing draft 👍');
+  await expect(draft).toBeFocused();
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(server.sends).toHaveLength(0);
+
+  await draft.fill('');
+  await choose.click();
+  await search.fill('thumbs up');
+  await thumbsUp.click();
+  await expect(draft).toHaveValue('👍');
+  expect(server.sends).toHaveLength(0);
+  await page.getByRole('button', { name: 'Send reply' }).click();
+  await waitForSendStatus(server, 0, 'SENT');
+  expect(server.sends.map((send) => send.text)).toEqual(['👍']);
+});
+
 test('keeps a failed reply draft and retries the same text', async ({ page, context }) => {
   const server = createServer({ sendStatuses: ['FAILED', 'SENT'] });
   await installSyntheticApi(context, server);
@@ -803,8 +1445,8 @@ test('keeps a failed reply draft and retries the same text', async ({ page, cont
   await waitForSendStatus(server, 0, 'FAILED');
   await expect(page.getByText('Meta rejected the reply.', { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(composer).toHaveValue(reply);
-  await expect(page.getByRole('button', { name: 'Retry' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
 
   await waitForSendStatus(server, 1, 'SENT');
   await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 15_000 });
@@ -813,9 +1455,71 @@ test('keeps a failed reply draft and retries the same text', async ({ page, cont
   expect(server.sends.map((send) => send.text)).toEqual([reply, reply]);
 });
 
+test('recovers a missing send attempt by retrying the original request ID', async ({ page, context }) => {
+  const server = createServer({ sendStatuses: ['SENT'] });
+  const { handle } = server;
+  let missingRequestId;
+  server.handle = async (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && path.endsWith('/messages') && !missingRequestId) {
+      missingRequestId = request.postDataJSON().requestId;
+      return { status: 502, body: null };
+    }
+    if (path.endsWith(`/message-attempts/${missingRequestId}`) && !server.sends.length) {
+      return {
+        status: 404,
+        body: { error: { code: 'MESSAGE_SEND_ATTEMPT_NOT_FOUND', message: 'Message send attempt not found.' } },
+      };
+    }
+    return handle(request);
+  };
+  await installSyntheticApi(context, server);
+  await signIn(page);
+  await page.goto(`/inbox/${CONVERSATION_ONE_ID}`);
+  await waitForReplyEligibility(page, server);
+
+  const composer = page.getByLabel('Reply message');
+  const reply = 'Retry this unrecorded reply safely.';
+  await composer.fill(reply);
+  const send = page.getByRole('button', { name: 'Send reply' });
+  await send.click();
+  await expect(page.getByText(/server has no record of this send/)).toBeVisible();
+  await expect(composer).toHaveValue(reply);
+  await expect(send).toBeDisabled();
+  expect(server.sends).toHaveLength(0);
+
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await waitForSendStatus(server, 0, 'SENT');
+  expect(server.sends).toHaveLength(1);
+  expect(server.sends[0]).toMatchObject({ requestId: missingRequestId, text: reply });
+});
+
+test('pauses inbox requests after a rate limit and resumes after Retry-After', async ({ page, context }) => {
+  const server = createServer();
+  const { handle } = server;
+  let listRequests = 0;
+  server.handle = async (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'GET' && path.endsWith('/conversations') && ++listRequests === 1) {
+      return { status: 429, headers: { 'Retry-After': '3' }, body: null };
+    }
+    return handle(request);
+  };
+  await installSyntheticApi(context, server);
+  await signIn(page);
+
+  await expect(page.getByText(/Inbox refresh paused/)).toBeVisible();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  expect(listRequests).toBe(1);
+  await expect(page.getByRole('button', { name: /Synthetic Customer/ })).toBeVisible({ timeout: 10_000 });
+  expect(listRequests).toBe(2);
+});
+
 test('checks an unknown reply status without offering or sending a duplicate', async ({ page, context }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
   const server = createServer({
     sendStatuses: ['UNKNOWN'],
+    humanAgentConfirmationRequired: true,
     attemptLookupDelayMs: 1500,
     sendResponseDelayMs: 500,
   });
@@ -827,6 +1531,8 @@ test('checks an unknown reply status without offering or sending a duplicate', a
   const reply = 'The outcome of this send is not yet known.';
   const composer = page.getByLabel('Reply message');
   await composer.fill(reply);
+  const confirmation = page.getByRole('checkbox', { name: /manual, non-promotional support reply/i });
+  await confirmation.check();
   await expect(page.getByRole('button', { name: 'Send reply' })).toBeEnabled();
   await page.getByRole('button', { name: 'Send reply' }).click();
 
@@ -847,7 +1553,10 @@ test('checks an unknown reply status without offering or sending a duplicate', a
   ).toBeVisible({ timeout: 15_000 });
   await expect(composer).toHaveValue(reply);
   await expect(page.getByRole('button', { name: 'Send reply' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Check status' })).toBeEnabled();
+  await expect(confirmation).toHaveCount(0);
+  const feedback = page.locator('.reply-composer__feedback');
+  await expect(feedback.getByRole('alert')).toBeVisible();
+  await expect(feedback.getByRole('button', { name: 'Check status' })).toBeEnabled();
   const lookupsBeforeCheck = server.attemptLookups.length;
   await page.getByRole('button', { name: 'Check status' }).click();
   await expect

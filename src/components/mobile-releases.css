@@ -2,7 +2,8 @@
 .mobile-releases-page > .page-heading { margin-bottom: 0.15rem; }
 .mobile-release-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 1rem; }
 .mobile-release-toolbar .form-field { width: min(100%, 17rem); }
-.mobile-release-toolbar select, .mobile-release-form .form-field select, .mobile-release-form .form-field input, .mobile-release-form .form-field textarea, .mobile-release-policy-fields input { width: 100%; min-height: 2.75rem; border: 1px solid var(--border); border-radius: 0.65rem; background: var(--surface); color: var(--text); padding: 0.65rem 0.8rem; font-size: 0.84rem; }
+.mobile-releases-page .select-trigger { min-height: 2.75rem; }
+.mobile-release-form .form-field input, .mobile-release-form .form-field textarea, .mobile-release-policy-fields input { width: 100%; min-height: 2.75rem; border: 1px solid var(--border); border-radius: 0.65rem; background: var(--surface); color: var(--text); padding: 0.65rem 0.8rem; font-size: 0.84rem; }
 .mobile-release-form .form-field textarea { min-height: 6.5rem; resize: vertical; }
 .mobile-release-form .form-field small { color: var(--text-muted); font-size: 0.68rem; font-weight: 500; }
 .mobile-release-toolbar__platform { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.7rem; color: var(--text-muted); font-size: 0.84rem; font-weight: 700; }
@@ -46,7 +47,7 @@
 .mobile-release-details code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.66rem; }
 .mobile-release-download { justify-self: start; gap: 0.45rem; }
 .mobile-release-empty { padding: 1rem; color: var(--text-muted); font-size: 0.8rem; }
-.mobile-release-error { display: flex; align-items: center; gap: 0.65rem; border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border)); border-radius: 0.7rem; background: var(--danger-surface); color: var(--danger); padding: 0.7rem 0.8rem; font-size: 0.78rem; }
+.mobile-release-error { display: flex; align-items: center; gap: 0.65rem; border: 1px solid var(--danger-border, color-mix(in srgb, var(--danger) 30%, var(--border))); border-radius: 0.7rem; background: var(--danger-surface); color: var(--danger); padding: 0.7rem 0.8rem; font-size: 0.78rem; }
 .mobile-release-error > svg { flex: 0 0 auto; }
 .mobile-release-error > span { flex: 1; }
 .mobile-release-draft { gap: 0.9rem; }

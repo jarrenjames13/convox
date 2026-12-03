@@ -1,4 +1,4 @@
-import { ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -22,7 +22,7 @@ type PublicScreenKind = "login" | "seed" | "onboarding";
 const PASSWORD_POLICY_TEXT =
   "Use at least 10 characters, including an uppercase letter, a lowercase letter, a number, and a special character.";
 
-function PublicLayout({ children, headerInert = false }: { children: ReactNode; headerInert?: boolean }) {
+function PublicLayout({ children, headerInert = false, homeLink = false }: { children: ReactNode; headerInert?: boolean; homeLink?: boolean }) {
   return (
     <div className="public-layout">
       <header
@@ -30,9 +30,9 @@ function PublicLayout({ children, headerInert = false }: { children: ReactNode; 
         className="public-topbar"
         inert={headerInert || undefined}
       >
-        <Link className="brand brand--public" to="/login" aria-label="Convox sign in">
-          <span className="brand-mark" aria-hidden="true">C</span>
-          <span>convox</span>
+        <Link className="brand brand--public" to={homeLink ? "/" : "/login"} aria-label={homeLink ? "Convox home" : "Convox sign in"}>
+          <span className="brand-mark" aria-hidden="true" />
+          <span>convo<span className="brand-accent">x</span></span>
         </Link>
         <ThemeToggle />
       </header>
@@ -91,17 +91,34 @@ function LoginScreen() {
   const facebook = useFacebookAuthFlow();
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [identifier, setIdentifier] = useState("");
+  const [lockedIdentifier, setLockedIdentifier] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [lockUntil, setLockUntil] = useState<number | null>(null);
+  const [secondsRemaining, setSecondsRemaining] = useState(0);
+  const locked = secondsRemaining > 0 && identifier.trim().toLowerCase() === lockedIdentifier;
+
+  useEffect(() => {
+    if (lockUntil === null) return;
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((lockUntil - Date.now()) / 1000));
+      setSecondsRemaining(remaining);
+      if (remaining === 0) setLockUntil(null);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockUntil]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (facebook.pendingIntent !== null) return;
+    if (submitting || locked || facebook.pendingIntent !== null) return;
     setError("");
     setSubmitting(true);
     const data = new FormData(event.currentTarget);
+    const submittedIdentifier = String(data.get("identifier") ?? "").trim();
 
     try {
       const session = await signIn({
-        identifier: String(data.get("identifier") ?? "").trim(),
+        identifier: submittedIdentifier,
         password: String(data.get("password") ?? ""),
       });
       startSession(session);
@@ -109,14 +126,23 @@ function LoginScreen() {
         replace: true,
       });
     } catch (caught) {
-      setError(describeError(caught, "Sign-in failed. Check your username and password and try again."));
+      const retryAfter = caught instanceof ApiError && caught.code === "LOGIN_LOCKED"
+        ? caught.details?.retryAfterSeconds : undefined;
+      if (typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter > 0) {
+        const seconds = Math.ceil(retryAfter);
+        setLockedIdentifier(submittedIdentifier.toLowerCase());
+        setSecondsRemaining(seconds);
+        setLockUntil(Date.now() + seconds * 1000);
+      } else {
+        setError(describeError(caught, "Sign-in failed. Check your username and password and try again."));
+      }
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <PublicLayout>
+    <PublicLayout homeLink>
       <ScreenCard
         description="Use your Convox username or the email on your account."
         eyebrow="Welcome back"
@@ -129,26 +155,46 @@ function LoginScreen() {
               autoComplete="username"
               id="login-identifier"
               name="identifier"
+              onChange={(event) => setIdentifier(event.target.value)}
+              value={identifier}
               placeholder="Your username or email"
               required
             />
           </label>
-          <label className="form-field" htmlFor="login-password">
-            <span>Password</span>
-            <input
-              autoComplete="current-password"
-              id="login-password"
-              name="password"
-              placeholder="Your password"
-              required
-              type="password"
-            />
-          </label>
+          <div className="form-field">
+            <label htmlFor="login-password">Password</label>
+            <div className="login-password-field">
+              <input
+                autoComplete="current-password"
+                id="login-password"
+                name="password"
+                placeholder="Your password"
+                required
+                type={passwordVisible ? "text" : "password"}
+              />
+              <Button
+                aria-controls="login-password"
+                aria-label={passwordVisible ? "Hide password" : "Show password"}
+                className="login-password-toggle"
+                onClick={() => setPasswordVisible((visible) => !visible)}
+                size="icon"
+                variant="ghost"
+              >
+                {passwordVisible ? <EyeOff aria-hidden="true" size={18} /> : <Eye aria-hidden="true" size={18} />}
+              </Button>
+            </div>
+          </div>
           <p className="public-footer"><Link to="/forgot-password">Forgot password?</Link></p>
           {error && <p className="form-error" role="alert">{error}</p>}
+          {locked && (
+            <p className="form-error">
+              <span role="alert">Too many sign-in attempts.</span>{" "}
+              Try again in {Math.floor(secondsRemaining / 60)}:{String(secondsRemaining % 60).padStart(2, "0")}.
+            </p>
+          )}
           <Button
             className="public-submit"
-            disabled={submitting || facebook.pendingIntent !== null}
+            disabled={submitting || locked || facebook.pendingIntent !== null}
             type="submit"
           >
             {submitting ? "Signing in…" : "Continue"}

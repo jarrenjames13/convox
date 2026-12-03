@@ -1,14 +1,17 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/app-shell";
 import { AccountPage } from "./components/account-page";
 import { FacebookPagesSettingsPage } from "./components/facebook-pages-settings";
 import { InboxPreview } from "./components/inbox-preview";
 import { TeamPage } from "./components/team-page";
+import { UserManagementPage } from "./components/user-management-page";
 import { PagePlaceholder } from "./components/page-placeholder";
 import { PublicScreen } from "./components/public-screen";
 import type { UserRole } from "./types/api";
 import { useDemoSession } from "./lib/session-context";
+import { PreviewWorkspace } from "./components/preview-workspace";
+import { LandingPage } from "./components/landing-page";
 
 const ADMIN_ROLES: UserRole[] = ["SUPER_ADMIN", "ADMIN"];
 const DashboardReport = lazy(() =>
@@ -69,6 +72,18 @@ function SessionRestoringScreen() {
   );
 }
 
+function PreviewRoute() {
+  const { user, isDemo, isRestoringSession, needsOnboarding, enterPreview } = useDemoSession();
+  useEffect(() => {
+    if (!isRestoringSession && !user) enterPreview();
+  }, [enterPreview, isRestoringSession, user]);
+
+  if (!isRestoringSession && user) {
+    return <Navigate to={!isDemo && needsOnboarding ? "/onboarding" : "/inbox"} replace />;
+  }
+  return <SessionRestoringScreen />;
+}
+
 function LoginRoute() {
   const { user, isDemo, needsOnboarding, isRestoringSession } = useDemoSession();
   if (isRestoringSession) return <SessionRestoringScreen />;
@@ -93,9 +108,10 @@ function RoleGate({
   roles?: UserRole[];
   children: ReactNode;
 }) {
-  const { user } = useDemoSession();
+  const { user, demoRoleControls } = useDemoSession();
   if (!user) return <Navigate to="/login" replace />;
   if (roles && !roles.includes(user.role)) {
+    if (demoRoleControls) return <Navigate to="/inbox" replace />;
     return (
       <PagePlaceholder
         description="This destination is limited to the roles listed in the workspace plan."
@@ -112,6 +128,8 @@ function RoleGate({
 function AppRoutes() {
   return (
     <Routes>
+      <Route path="/" element={<LandingPage />} />
+      <Route path="/preview" element={<PreviewRoute />} />
       <Route path="/login" element={<LoginRoute />} />
       <Route
         path="/forgot-password"
@@ -133,90 +151,99 @@ function AppRoutes() {
       <Route path="/onboarding" element={<OnboardingRoute />} />
       <Route element={<SessionGate />}>
         <Route element={<AppShell />}>
-          <Route index element={<Navigate to="/inbox" replace />} />
-          <Route path="inbox/:conversationId?" element={<InboxPreview />} />
-          <Route
-            path="mobile-app"
-            element={
-              <Suspense fallback={<ReportRouteLoading />}>
-                <MobileReleasesPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="dashboard"
-            element={
-              <RoleGate roles={ADMIN_ROLES}>
-                <Suspense fallback={<ReportRouteLoading />}>
-                  <DashboardReport />
-                </Suspense>
-              </RoleGate>
-            }
-          />
-          <Route
-            path="reports/page-telemetry"
-            element={
-              <RoleGate roles={ADMIN_ROLES}>
-                <Suspense fallback={<ReportRouteLoading />}>
-                  <PageTelemetryReport />
-                </Suspense>
-              </RoleGate>
-            }
-          />
-          <Route
-            path="reports/agent-handoffs"
-            element={
-              <RoleGate roles={ADMIN_ROLES}>
-                <Suspense fallback={<ReportRouteLoading />}>
-                  <AgentHandoffsReport />
-                </Suspense>
-              </RoleGate>
-            }
-          />
-          <Route
-            path="team"
-            element={
-              <RoleGate roles={ADMIN_ROLES}>
-                <TeamPage />
-              </RoleGate>
-            }
-          />
-          <Route
-            path="audit-log"
-            element={
-              <RoleGate roles={ADMIN_ROLES}>
-                <Suspense fallback={<ReportRouteLoading />}>
-                  <AuditViewer />
-                </Suspense>
-              </RoleGate>
-            }
-          />
-          <Route
-            path="settings/quick-replies"
-            element={
-              <RoleGate roles={ADMIN_ROLES}>
+          <Route element={<PreviewWorkspace />}>
+            <Route path="inbox/:conversationId?" element={<InboxPreview />} />
+            <Route
+              path="mobile-app"
+              element={
+                <RoleGate>
+                  <Suspense fallback={<ReportRouteLoading />}>
+                    <MobileReleasesPage />
+                  </Suspense>
+                </RoleGate>
+              }
+            />
+            <Route
+              path="dashboard"
+              element={
+                <RoleGate roles={ADMIN_ROLES}>
+                  <Suspense fallback={<ReportRouteLoading />}>
+                    <DashboardReport />
+                  </Suspense>
+                </RoleGate>
+              }
+            />
+            <Route
+              path="reports/page-telemetry"
+              element={
+                <RoleGate roles={ADMIN_ROLES}>
+                  <Suspense fallback={<ReportRouteLoading />}>
+                    <PageTelemetryReport />
+                  </Suspense>
+                </RoleGate>
+              }
+            />
+            <Route
+              path="reports/agent-handoffs"
+              element={
+                <RoleGate roles={ADMIN_ROLES}>
+                  <Suspense fallback={<ReportRouteLoading />}>
+                    <AgentHandoffsReport />
+                  </Suspense>
+                </RoleGate>
+              }
+            />
+            <Route
+              path="team"
+              element={
+                <RoleGate roles={ADMIN_ROLES}>
+                  <TeamPage />
+                </RoleGate>
+              }
+            />
+            <Route
+              path="users"
+              element={
+                <RoleGate roles={ADMIN_ROLES}>
+                  <UserManagementPage />
+                </RoleGate>
+              }
+            />
+            <Route
+              path="audit-log"
+              element={
+                <RoleGate roles={ADMIN_ROLES}>
+                  <Suspense fallback={<ReportRouteLoading />}>
+                    <AuditViewer />
+                  </Suspense>
+                </RoleGate>
+              }
+            />
+            <Route
+              path="settings/quick-replies"
+              element={
                 <Suspense fallback={<ReportRouteLoading />}>
                   <QuickRepliesSettingsPage />
                 </Suspense>
-              </RoleGate>
-            }
-          />
-          <Route
-            path="settings/pages"
-            element={
-              <RoleGate roles={["SUPER_ADMIN"]}>
-                <FacebookPagesSettingsPage />
-              </RoleGate>
-            }
-          />
-          <Route
-            path="settings/account"
-            element={
-              <RoleGate>
-                <AccountPage />
-              </RoleGate>
-            }
-          />
+              }
+            />
+            <Route
+              path="settings/pages"
+              element={
+                <RoleGate roles={["SUPER_ADMIN"]}>
+                  <FacebookPagesSettingsPage />
+                </RoleGate>
+              }
+            />
+            <Route
+              path="settings/account"
+              element={
+                <RoleGate>
+                  <AccountPage />
+                </RoleGate>
+              }
+            />
+          </Route>
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

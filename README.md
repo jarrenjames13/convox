@@ -20,7 +20,7 @@ pnpm build
 
 Vite proxies `/api` and `/socket.io` to the backend at `http://localhost:4000` by default. Override the local proxy target with `CONVOX_DEV_API_ORIGIN`; the browser API base is `VITE_API_BASE_URL` and defaults to `/api/v1`. These are public URLs only. Never put access tokens, Meta credentials, or app secrets in Vite variables.
 
-The development-only role selector provides a demo preview with synthetic fixtures; it is not authentication or an authorization boundary. Signed-in screens use the backend API. Access tokens are held in memory by the API client, and the backend remains authoritative for all access checks.
+The homepage links to sign-in and the optional Inbox preview. The preview uses synthetic Inbox fixtures and a role selector. Signed-in screens use the backend API. The API client keeps access tokens in memory and rotates the session using its tab-scoped refresh token. The backend remains authoritative for access checks.
 
 First-launch setup checks `/seed/status` before showing the username and setup-token form. The generated password appears only in a temporary credentials dialog. `/login` accepts a username or email and routes accounts with `mustChangePassword` to the required profile and password form at `/onboarding`. Auth tokens and password values are not written to browser storage. Facebook sign-in and account linking use the backend OAuth callback; the frontend exchanges a short-lived, one-time ticket and never receives a Meta access token.
 

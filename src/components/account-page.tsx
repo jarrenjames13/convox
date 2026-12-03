@@ -1,17 +1,19 @@
+import { Facebook, KeyRound, Pencil } from "lucide-react";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
 import { getFacebookLinkStatus, unlinkFacebook } from "../lib/api";
 import { useFacebookAuthFlow } from "../lib/facebook-auth";
 import { useSession } from "../lib/session-context";
+import { PasswordEditor, ProfileEditor } from "./account-editors";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
 export function AccountPage() {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user, isDemo, signOut } = useSession();
+  const { user, isDemo, demoRoleControls } = useSession();
   const facebook = useFacebookAuthFlow();
+  const [editor, setEditor] = useState<"profile" | "password" | null>(null);
+  const [accountNotice, setAccountNotice] = useState("");
   const [unlinking, setUnlinking] = useState(false);
   const [unlinkError, setUnlinkError] = useState("");
   const [unlinkNotice, setUnlinkNotice] = useState("");
@@ -37,13 +39,14 @@ export function AccountPage() {
     }
   }
 
-  async function handleSignOut() {
-    try {
-      await signOut();
-    } catch {
-      // Local credentials are cleared even if the server cannot be reached.
-    }
-    navigate("/login", { replace: true });
+  function openEditor(next: "profile" | "password") {
+    setAccountNotice("");
+    setEditor(next);
+  }
+
+  function finishEditing(notice: string) {
+    setEditor(null);
+    setAccountNotice(notice);
   }
 
   const displayName =
@@ -62,6 +65,7 @@ export function AccountPage() {
         </p>
       </header>
 
+      {demoRoleControls && <p className="demo-action-notice">Sample account settings are read-only.</p>}
       <div className="account-settings-grid">
         <Card className="account-settings-card" as="section" aria-labelledby="account-profile-title">
           <p className="eyebrow">Convox account</p>
@@ -69,23 +73,20 @@ export function AccountPage() {
           <dl className="account-details">
             <div><dt>First name</dt><dd>{user?.firstName || "Not set"}</dd></div>
             <div><dt>Last name</dt><dd>{user?.lastName || "Not set"}</dd></div>
-            <div><dt>Username</dt><dd>{user?.username}</dd></div>
+            <div><dt>Preferred name</dt><dd>{user?.preferredName || "Not set"}</dd></div>
             <div><dt>Email</dt><dd>{user?.email || "Not set"}</dd></div>
+            <div><dt>Username</dt><dd>{user?.username}</dd></div>
             <div><dt>Role</dt><dd>{user?.role.replaceAll("_", " ")}</dd></div>
           </dl>
-          {isDemo && (
-            <p className="demo-action-notice" role="status">
-              Preview mode. Sign in to manage account connections.
-            </p>
-          )}
-          <Button
-            className="account-signout-button"
-            disabled={facebook.pendingIntent !== null}
-            onClick={() => void handleSignOut()}
-            variant="outline"
-          >
-            Sign out
-          </Button>
+          <div className="account-editor-actions">
+            <Button onClick={() => openEditor("profile")} disabled={!user || demoRoleControls} variant="outline">
+              <Pencil aria-hidden="true" size={16} /> Edit profile
+            </Button>
+            <Button onClick={() => openEditor("password")} disabled={demoRoleControls} variant="outline">
+              <KeyRound aria-hidden="true" size={16} /> Change password
+            </Button>
+          </div>
+          {accountNotice && <p className="form-notice" role="status">{accountNotice}</p>}
         </Card>
 
         <Card className="account-settings-card" as="section" aria-labelledby="facebook-link-title">
@@ -130,12 +131,19 @@ export function AccountPage() {
                 type="button"
                 variant="outline"
               >
+                <Facebook aria-hidden="true" size={16} />
                 {facebook.pendingIntent === "link" ? "Connecting to Facebook…" : "Link Facebook account"}
               </Button>
             </div>
           )}
         </Card>
       </div>
+      {editor === "profile" && user && (
+        <ProfileEditor user={user} onCancel={() => setEditor(null)} onSaved={finishEditing} />
+      )}
+      {editor === "password" && (
+        <PasswordEditor onCancel={() => setEditor(null)} onSaved={finishEditing} />
+      )}
     </div>
   );
 }

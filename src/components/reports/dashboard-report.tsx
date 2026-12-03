@@ -1,3 +1,4 @@
+import { ScrollArea } from "../ui/scroll-area";
 import { useMemo, useState } from "react";
 import { Activity, ArrowRight, Clock3, MessageCircle, Users } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -182,7 +183,7 @@ export function DashboardReport() {
               actions={<label className="report-inline-search"><span className="sr-only">Search Pages</span><input onChange={(event) => setPageSearch(event.target.value)} placeholder="Search Pages" value={pageSearch} /></label>}
             />
             {byPage.length === 0 ? <ReportEmpty title="No matching Pages" /> : (
-              <div className="report-table-scroll">
+              <ScrollArea className="report-table-scroll" orientation="horizontal" viewportProps={{ tabIndex: 0 }}>
                 <table className="report-table">
                   <thead><tr>
                     <SortableHeader active={sortField === "pageName"} ascending={sortAscending} label="Page" onClick={() => sortBy("pageName")} />
@@ -195,19 +196,19 @@ export function DashboardReport() {
                   </tr></thead>
                   <tbody>{byPage.map((page) => <PageRow key={page.pageId} page={page} filters={filters} />)}</tbody>
                 </table>
-              </div>
+              </ScrollArea>
             )}
           </Card>
 
           <Card className="report-panel">
             <ReportSectionHeading title="Agent workload and replies" description="Current assigned work with replies attributed to the recorded Convox sender." />
             {data.workload.length === 0 ? <ReportEmpty title="No agent replies in this period" /> : (
-              <div className="report-table-scroll">
+              <ScrollArea className="report-table-scroll" orientation="horizontal" viewportProps={{ tabIndex: 0 }}>
                 <table className="report-table">
                   <thead><tr><th>Agent</th><th>Current assigned</th><th>Period replies</th><th>Avg response</th><th>Median response</th><th>Samples</th></tr></thead>
                   <tbody>{data.workload.map((agent) => <tr key={agent.agentId}><th scope="row">{agent.agentName}</th><td>{formatCount(agent.currentAssigned)}</td><td>{formatCount(agent.periodReplies)}</td><td>{formatDuration(agent.avgResponseSeconds)}</td><td>{formatDuration(agent.medianResponseSeconds)}</td><td>{formatCount(agent.responseCount)}</td></tr>)}</tbody>
                 </table>
-              </div>
+              </ScrollArea>
             )}
           </Card>
         </>

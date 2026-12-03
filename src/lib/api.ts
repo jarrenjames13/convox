@@ -2,7 +2,12 @@ import type {
   ApiErrorCode,
   ApiErrorResponseDto,
   AuthTokenResponseDto,
+  AuthIdentityResponseDto,
+  UpdateOwnProfileDto,
+  ChangeOwnPasswordDto,
   AgentListResponseDto,
+  AgentSummaryResponseDto,
+  SetPresenceDto,
   AgentInboxPagesResponseDto,
   AssignPageAgentDto,
   AssignConversationDto,
@@ -55,6 +60,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code?: ApiErrorCode,
     readonly details?: Record<string, unknown> | null,
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -66,18 +72,32 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(
   "",
 );
 
+let previewEnabled = false;
+
+export function setPreviewApiEnabled(enabled: boolean) {
+  previewEnabled = enabled;
+}
+
 let accessToken: string | undefined;
+let accessTokenRevision = 0;
+let sessionGeneration = 0;
+let refreshSession: (() => Promise<void>) | undefined;
+
+export function registerSessionRefresh(handler: () => Promise<void>) {
+  refreshSession = handler;
+  return () => {
+    if (refreshSession === handler) refreshSession = undefined;
+  };
+}
 
 export function setAccessToken(token: string | undefined) {
   accessToken = token;
+  accessTokenRevision += 1;
 }
 
 export function clearAccessToken() {
   accessToken = undefined;
-}
-
-export function getAccessToken() {
-  return accessToken;
+  sessionGeneration += 1;
 }
 
 export function apiUrl(path: string) {
@@ -87,47 +107,85 @@ export function apiUrl(path: string) {
 export async function apiRequest<T>(
   path: string,
   init: RequestInit = {},
+  authenticated = true,
 ): Promise<T> {
+  const isPublicRequest = !authenticated &&
+    /^\/(?:login|seed|forgot-password|reset-password)\/?$/i.test(window.location.pathname);
+  if (previewEnabled && !isPublicRequest) {
+    const { previewResponse } = await import("../mocks/preview-api");
+    return readApiResponse<T>(previewResponse(path, init));
+  }
   const headers = new Headers(init.headers);
   if (!headers.has("Accept")) headers.set("Accept", "application/json");
   const isFormData =
     typeof FormData !== "undefined" && init.body instanceof FormData;
   if (init.body && !isFormData && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
-  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  const send = (token: string | undefined) => {
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    return fetch(apiUrl(path), {
+      ...init,
+      headers,
+      credentials: "include",
+      cache: init.cache ?? "no-store",
+    });
+  };
+  const generation = sessionGeneration;
+  const revision = accessTokenRevision;
+  const sentToken = authenticated ? accessToken : undefined;
+  const response = await send(sentToken);
+  if (response.ok) return readApiResponse<T>(response);
 
-  const response = await fetch(apiUrl(path), {
-    ...init,
-    headers,
-    credentials: "include",
-    cache: init.cache ?? "no-store",
-  });
+  const error = await readApiError(response);
+  if (
+    error.status === 401 &&
+    sentToken &&
+    generation === sessionGeneration &&
+    refreshSession &&
+    !init.signal?.aborted &&
+    (path !== "/auth/onboarding" || error.message === "Unauthorized")
+  ) {
+    if (revision === accessTokenRevision) await refreshSession();
+    if (generation === sessionGeneration && accessToken && revision !== accessTokenRevision) {
+      return readApiResponse<T>(await send(accessToken));
+    }
+  }
+  throw error;
+}
 
-  if (!response.ok) {
-    const envelope = (await response
+async function readApiError(response: Response): Promise<ApiError> {
+  const envelope = (await response
       .json()
       .catch(() => null)) as ApiErrorResponseDto | null;
-    const payload = envelope?.error;
-    throw new ApiError(
-      payload?.message || `The request failed (${response.status}).`,
-      response.status,
-      payload?.code,
-      payload?.details,
-    );
-  }
+  const payload = envelope?.error;
+  const retryAfter = response.headers.get("Retry-After");
+  const retryAfterMs = retryAfter
+    ? Math.max(0, /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1_000 : Date.parse(retryAfter) - Date.now())
+    : undefined;
+  return new ApiError(
+    payload?.message || `The request failed (${response.status}).`,
+    response.status,
+    payload?.code,
+    payload?.details,
+    Number.isFinite(retryAfterMs) ? retryAfterMs : undefined,
+  );
+}
 
+async function readApiResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) throw await readApiError(response);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
 export function getSeedStatus() {
-  return apiRequest<SeedStatusResponseDto>("/seed/status");
+  return apiRequest<SeedStatusResponseDto>("/seed/status", {}, false);
 }
 
 export function createFirstSuperAdmin(input: CreateFirstSuperAdminDto) {
   return apiRequest<FirstSuperAdminCredentialsResponseDto>(
     "/seed/super-admin",
     { method: "POST", body: JSON.stringify(input) },
+    false,
   );
 }
 
@@ -135,13 +193,27 @@ export function signIn(input: LoginDto) {
   return apiRequest<AuthTokenResponseDto>("/auth/login", {
     method: "POST",
     body: JSON.stringify(input),
-  });
+  }, false);
 }
 
 export function refreshAuthSession(refreshToken: string) {
   return apiRequest<AuthTokenResponseDto>("/auth/refresh", {
     method: "POST",
     body: JSON.stringify({ refreshToken }),
+  }, false);
+}
+
+export function updateOwnProfile(input: UpdateOwnProfileDto) {
+  return apiRequest<{ user: AuthIdentityResponseDto }>("/auth/me", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function changeOwnPassword(input: ChangeOwnPasswordDto) {
+  return apiRequest<AuthTokenResponseDto>("/auth/me/password", {
+    method: "PATCH",
+    body: JSON.stringify(input),
   });
 }
 
@@ -155,7 +227,7 @@ export function completeOnboarding(input: CompleteOnboardingDto) {
 export function startFacebookLogin() {
   return apiRequest<FacebookOAuthStartResponseDto>("/auth/facebook/login", {
     method: "POST",
-  });
+  }, false);
 }
 
 export function startFacebookLink() {
@@ -168,7 +240,7 @@ export function exchangeFacebookSessionTicket(input: FacebookSessionTicketDto) {
   return apiRequest<AuthTokenResponseDto>("/auth/facebook/session", {
     method: "POST",
     body: JSON.stringify(input),
-  });
+  }, false);
 }
 
 export function getFacebookLinkStatus() {
@@ -269,6 +341,17 @@ export function getAgents() {
   return apiRequest<AgentListResponseDto>("/agents");
 }
 
+export function getMyRoutingAvailability() {
+  return apiRequest<AgentSummaryResponseDto>("/agents/me/presence");
+}
+
+export function updateMyRoutingAvailability(input: SetPresenceDto) {
+  return apiRequest<AgentSummaryResponseDto>("/agents/me/presence", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
 export function getMyInboxPages() {
   return apiRequest<AgentInboxPagesResponseDto>("/agents/me/inbox-pages");
 }
@@ -303,7 +386,16 @@ export function removePageAgentMembership(pageId: string, agentId: string) {
   );
 }
 
-export function listConversations(input: ListConversationsQueryDto = {}) {
+let conversationListCooldown: { error: ApiError; until: number } | undefined;
+
+export function conversationListRetryDelay() {
+  return Math.max(0, (conversationListCooldown?.until ?? 0) - Date.now());
+}
+
+export async function listConversations(input: ListConversationsQueryDto = {}) {
+  if (conversationListCooldown && conversationListRetryDelay() > 0) {
+    throw conversationListCooldown.error;
+  }
   const query = new URLSearchParams();
   if (input.status) query.set("status", input.status);
   if (input.assignedAgentId) query.set("assignedAgentId", input.assignedAgentId);
@@ -311,12 +403,23 @@ export function listConversations(input: ListConversationsQueryDto = {}) {
   input.pageIds?.forEach((pageId) => query.append("pageIds", pageId));
   if (input.unreadOnly) query.set("unreadOnly", "true");
   if (input.needsReplyOnly) query.set("needsReplyOnly", "true");
+  if (input.unverifiedPageRepliesOnly) query.set("unverifiedPageRepliesOnly", "true");
   if (input.overdueOnly) query.set("overdueOnly", "true");
   if (input.search) query.set("search", input.search);
   if (input.page !== undefined) query.set("page", String(input.page));
   if (input.limit !== undefined) query.set("limit", String(input.limit));
   const suffix = query.size ? `?${query.toString()}` : "";
-  return apiRequest<ConversationListResponseDto>(`/conversations${suffix}`);
+  try {
+    return await apiRequest<ConversationListResponseDto>(`/conversations${suffix}`);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 429) {
+      conversationListCooldown = {
+        error,
+        until: Date.now() + Math.max(1_000, error.retryAfterMs ?? 60_000),
+      };
+    }
+    throw error;
+  }
 }
 
 export function assignConversation(
@@ -326,6 +429,37 @@ export function assignConversation(
   return apiRequest<AssignmentOutcomeResponseDto>(
     `/conversations/${encodeURIComponent(conversationId)}/assign`,
     { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export async function bulkReviewExternalReplies(
+  pairs: Array<[string, string]>,
+  decision: "human" | "automated" | "undo",
+) {
+  const succeeded: Array<[string, string]> = [];
+  for (let index = 0; index < pairs.length; index += 25) {
+    const targets = pairs.slice(index, index + 25).map(([conversationId, messageId]) => ({ conversationId, messageId }));
+    try {
+      const result = await apiRequest<{ succeeded: typeof targets }>("/conversations/reply-review/bulk", {
+        method: "POST",
+        body: JSON.stringify({ decision, targets }),
+      });
+      succeeded.push(...result.succeeded.map(({ conversationId, messageId }): [string, string] => [conversationId, messageId]));
+    } catch {
+      // Leave unconfirmed items selected for another pass.
+      break;
+    }
+  }
+  return succeeded;
+}
+
+export function confirmExternalHumanReply(
+  conversationId: string, messageId: string, decision: "human" | "automated" | "undo" = "human",
+  bulk = false,
+) {
+  return apiRequest<ConversationDetailResponseDto>(
+    `/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/confirm-human-reply`,
+    { method: "POST", body: JSON.stringify({ decision, bulk }) },
   );
 }
 
@@ -394,7 +528,7 @@ export function revokeRefreshToken(refreshToken: string) {
   return apiRequest<void>("/auth/logout", {
     method: "POST",
     body: JSON.stringify({ refreshToken }),
-  });
+  }, false);
 }
 
 export function sendConversationMediaMessage(

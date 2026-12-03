@@ -1,3 +1,4 @@
+import { ScrollArea } from "./ui/scroll-area";
 import { Check, Copy, ShieldCheck, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -99,7 +100,7 @@ export function TemporaryCredentialsDialog({
   }
 
   return createPortal(
-    <div className="dialog-backdrop">
+    <ScrollArea className="dialog-backdrop">
       <section
         aria-describedby="credential-dialog-description"
         aria-labelledby="credential-dialog-title"
@@ -153,7 +154,7 @@ export function TemporaryCredentialsDialog({
           </Button>
         </div>
       </section>
-    </div>,
+    </ScrollArea>,
     document.body,
   );
 }

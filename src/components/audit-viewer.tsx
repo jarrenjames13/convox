@@ -1,9 +1,11 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { ScrollArea } from "./ui/scroll-area";
+import { Select, SelectItem } from "./ui/select";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { AlertCircle, ClipboardList, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
-import { getAuditLogs } from "../lib/audit-viewer-api";
+import { getAuditLogs, getReplyClassificationReport } from "../lib/audit-viewer-api";
 import type { AuditLogItem } from "../types/audit-viewer";
 import { formatDateTime } from "./reports/report-formatters";
 import "./reports/reports.css";
@@ -37,12 +39,15 @@ const ACTIONS = [
   "conversation.manually_assigned",
   "conversation.resolved",
   "conversation.closed",
+  "conversation.reopened",
   "message.send_attempt_succeeded",
   "message.send_attempt_failed",
   "message.send_attempt_unknown",
   "message.sent",
   "message.send_failed",
   "message.send_unknown",
+  "message.external_human_reply_confirmed",
+  "message.external_reply_classified",
   "mobile_release.draft_created",
   "mobile_release.verification_rejected",
   "mobile_release.verified_manually",
@@ -98,6 +103,12 @@ function AuditEventDetails({ event }: { event: AuditLogItem }) {
 }
 
 export function AuditViewer() {
+  const [showReplyReport, setShowReplyReport] = useState(false);
+  const replyReport = useQuery({
+    queryKey: ["audit-reply-classification"],
+    queryFn: getReplyClassificationReport,
+    enabled: showReplyReport,
+  });
   const [action, setAction] = useState("");
   const [resourceType, setResourceType] = useState("");
   const query = useInfiniteQuery({
@@ -128,28 +139,55 @@ export function AuditViewer() {
         </p>
       </header>
 
+      <section aria-label="Reply classification report">
+        <Button size="small" variant="outline" aria-expanded={showReplyReport}
+          onClick={() => setShowReplyReport(!showReplyReport)}>Reply classification report</Button>
+        {showReplyReport && (
+          <div className="report-card">
+            <p>Accuracy estimates use manually reviewed replies only.</p>
+            {replyReport.isPending && <p role="status">Loading reply classification report…</p>}
+            {replyReport.isError && <p role="alert">Could not load the reply classification report.</p>}
+            {replyReport.data?.items.length === 0 && <p>No reviewed replies yet.</p>}
+            {Boolean(replyReport.data?.items.length) && (
+              <table>
+                <thead><tr><th>Rule</th><th>Reviewed</th><th>Precision</th><th>Recall</th><th>Overrides</th></tr></thead>
+                <tbody>{replyReport.data?.items.map((rule) => (
+                  <tr key={rule.code}>
+                    <th scope="row">{label(rule.code)}</th>
+                    <td>{rule.reviewed}</td>
+                    <td>{rule.precision === null ? "—" : `${Math.round(rule.precision * 100)}%`}</td>
+                    <td>{rule.recall === null ? "—" : `${Math.round(rule.recall * 100)}%`}</td>
+                    <td>{rule.overrides}{rule.flagged && " · above 5%"}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </section>
+
       <section aria-label="Audit log filters" className="report-filter-bar">
         <div className="report-filter-field">
           <label htmlFor="audit-action-filter">Event</label>
-          <select
+          <Select
             id="audit-action-filter"
-            onChange={(event) => setAction(event.target.value)}
+            onValueChange={(value) => setAction(value)}
             value={action}
           >
-            <option value="">All events</option>
-            {ACTIONS.map((item) => <option key={item} value={item}>{label(item)}</option>)}
-          </select>
+            <SelectItem value="">All events</SelectItem>
+            {ACTIONS.map((item) => <SelectItem key={item} value={item}>{label(item)}</SelectItem>)}
+          </Select>
         </div>
         <div className="report-filter-field">
           <label htmlFor="audit-resource-filter">Resource</label>
-          <select
+          <Select
             id="audit-resource-filter"
-            onChange={(event) => setResourceType(event.target.value)}
+            onValueChange={(value) => setResourceType(value)}
             value={resourceType}
           >
-            <option value="">All resources</option>
-            {RESOURCE_TYPES.map((item) => <option key={item} value={item}>{label(item)}</option>)}
-          </select>
+            <SelectItem value="">All resources</SelectItem>
+            {RESOURCE_TYPES.map((item) => <SelectItem key={item} value={item}>{label(item)}</SelectItem>)}
+          </Select>
         </div>
       </section>
 
@@ -185,7 +223,7 @@ export function AuditViewer() {
           </div>
         ) : (
           <>
-            <div className="report-table-scroll">
+            <ScrollArea className="report-table-scroll" orientation="horizontal" viewportProps={{ tabIndex: 0 }}>
               <table className="report-table report-table--compact">
                 <thead>
                   <tr>
@@ -208,7 +246,7 @@ export function AuditViewer() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
             {query.isFetchNextPageError && (
               <p className="report-inline-error" role="alert">
                 More audit events could not be loaded.

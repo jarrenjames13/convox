@@ -44,6 +44,7 @@ export type ApiErrorCode =
   | 'MESSAGING_WINDOW_EXPIRED'
   | 'NOT_FOUND'
   | 'RATE_LIMITED'
+  | 'LOGIN_LOCKED'
   | 'REFRESH_TOKEN_REUSED'
   | 'SERVICE_NOT_READY'
   | 'SERVICE_UNAVAILABLE'
@@ -105,6 +106,20 @@ export interface FirstSuperAdminCredentialsResponseDto {
   username: string;
   role: 'SUPER_ADMIN';
   temporaryPassword: string;
+}
+
+export interface UpdateOwnProfileDto {
+  firstName: string;
+  lastName: string;
+  preferredName: string;
+  email: string;
+  currentPassword?: string;
+}
+
+export interface ChangeOwnPasswordDto {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
 }
 
 export interface CompleteOnboardingDto {
@@ -369,7 +384,7 @@ export type PageAgentMembershipListResponseDto = PageAgentMembershipResponseDto[
 
 export interface AssignPageAgentDto {
   agentId: UUID;
-  maxActiveConversations?: number;
+  maxActiveConversations?: number | null;
 }
 
 export interface PageAgentMembershipResultDto {
@@ -402,9 +417,11 @@ export interface ConversationAgentResponseDto {
 }
 
 export interface ConversationMessagePreviewResponseDto {
+  replyOrigin?: "automated";
   id: UUID;
   direction: MessageDirection;
   messageType: MessageType;
+  isGif?: boolean;
   content: string | null;
   sentAt: ISODateTime;
 }
@@ -436,10 +453,14 @@ export interface ConversationCoreResponseDto {
 }
 
 export interface ConversationSummaryResponseDto extends ConversationCoreResponseDto {
+  replyReviewMessageId?: UUID;
+  replyReviewVerdict?: "likely_human" | "unknown";
   messages: ConversationMessagePreviewResponseDto[];
 }
 
 export interface ConversationListResponseDto {
+  tabCounts?: { unread: number; needsReply: number; overdue?: number };
+  unverifiedReplyTotal?: number;
   items: ConversationSummaryResponseDto[];
   total: number;
   page: number;
@@ -453,6 +474,7 @@ export interface ListConversationsQueryDto {
   pageIds?: UUID[];
   unreadOnly?: boolean;
   needsReplyOnly?: boolean;
+  unverifiedPageRepliesOnly?: boolean;
   overdueOnly?: boolean;
   search?: string;
   page?: number;
@@ -465,6 +487,15 @@ export interface ListConversationMessagesQueryDto {
 }
 
 export interface ConversationMessageResponseDto {
+  replyOrigin?: "customer" | "human" | "automated" | "system" | "unverified" | "unknown" | "likely_human";
+  replyClassification?: {
+    classificationSource: "rule" | "agent";
+    classificationReasons: string[];
+    classifiedAt: string;
+    classifiedByAgentId?: string;
+    classifiedByName?: string;
+  };
+  echoDiagnostics?: { isEcho: boolean; appId: string | null };
   id: UUID;
   conversationId: UUID;
   direction: MessageDirection;
@@ -579,6 +610,11 @@ export interface AssignmentOutcomeResponseDto {
   assignmentType?: AssignmentType;
 }
 
+export const CONVERSATION_OUTCOMES = [
+  "Enrolled", "Not interested", "No response", "Wrong inquiry", "Handed off", "Other",
+] as const;
+
 export interface ChangeConversationStatusDto {
+  outcome?: (typeof CONVERSATION_OUTCOMES)[number];
   status: ConversationStatus;
 }

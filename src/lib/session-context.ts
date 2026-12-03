@@ -15,8 +15,11 @@ export type DemoSessionContextValue = {
   authSession: AuthTokenResponseDto | null;
   needsOnboarding: boolean;
   demoRoleControls: boolean;
+  enterPreview: () => void;
+  exitPreview: () => void;
   setDemoRole: (role: UserRole) => void;
   startSession: (session: AuthTokenResponseDto) => void;
+  updateSessionUser: (user: SessionUser) => void;
   clearSession: () => void;
   signOut: () => Promise<void>;
 };
