@@ -577,3 +577,16 @@ for (const { width, height } of [
     }
   });
 }
+
+test('uses the configured API origin for Socket.IO', async ({ page, baseURL }) => {
+  await page.goto('/login');
+  const socket = await page.evaluate(async () => {
+    const { createRealtimeClient } = await import('/src/lib/realtime.ts');
+    const client = createRealtimeClient(() => undefined);
+    return { origin: client.io.uri, namespace: client.nsp, path: client.io.opts.path };
+  });
+  const expectedOrigin = new URL(process.env.VITE_API_BASE_URL || '/api/v1', baseURL).origin;
+  expect(new URL(socket.origin).origin).toBe(expectedOrigin);
+  expect(socket.namespace).toBe('/realtime');
+  expect(socket.path).toBe('/socket.io');
+});

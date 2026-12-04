@@ -18,7 +18,7 @@ pnpm lint
 pnpm build
 ```
 
-Vite proxies `/api` and `/socket.io` to the backend at `http://localhost:4000` by default. Override the local proxy target with `CONVOX_DEV_API_ORIGIN`; the browser API base is `VITE_API_BASE_URL` and defaults to `/api/v1`. These are public URLs only. Never put access tokens, Meta credentials, or app secrets in Vite variables.
+Vite proxies `/api` and `/socket.io` to the backend at `http://localhost:4000` by default. Override the local proxy target with `CONVOX_DEV_API_ORIGIN`; the browser API base is `VITE_API_BASE_URL` and defaults to `/api/v1`. An absolute `VITE_API_BASE_URL` also sets the Socket.IO origin, using the same hostname with the `/realtime` namespace and `/socket.io` transport path. Allow the deployed frontend origin in the backend’s `CORS_ORIGINS` and make sure the backend supports WebSocket upgrades. These are public URLs only. Never put access tokens, Meta credentials, or app secrets in Vite variables.
 
 The homepage links to sign-in and the optional Inbox preview. The preview uses synthetic Inbox fixtures and a role selector. Signed-in screens use the backend API. The API client keeps access tokens in memory and rotates the session using its tab-scoped refresh token. The backend remains authoritative for access checks.
 
