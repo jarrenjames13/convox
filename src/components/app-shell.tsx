@@ -137,7 +137,7 @@ export function AppShell() {
   const [mobileViewport, setMobileViewport] = useState(
     () =>
       typeof window !== "undefined" &&
-      window.matchMedia("(max-width: 760px)").matches,
+      window.matchMedia("(max-width: 1024px)").matches,
   );
   const sidebarRef = useRef<HTMLElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -170,7 +170,7 @@ export function AppShell() {
   }, [mobileViewport, toggleSidebar]);
 
   useEffect(() => {
-    const media = window.matchMedia("(max-width: 760px)");
+    const media = window.matchMedia("(max-width: 1024px)");
     const updateViewport = () => {
       setMobileViewport(media.matches);
       if (!media.matches) setMobileOpen(false);

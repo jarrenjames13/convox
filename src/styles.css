@@ -563,7 +563,7 @@ a { color: inherit; }
   .main-content { padding-right: 1.4rem; padding-left: 1.4rem; }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 1024px) {
   .app-layout, .app-layout.sidebar-collapsed { display: block; }
   .sidebar, .app-layout.sidebar-collapsed .sidebar { position: fixed; top: 0; bottom: 0; left: 0; z-index: 50; width: min(19rem, calc(100vw - 3.25rem)); height: 100dvh; min-height: 0; box-shadow: var(--shadow-drawer); transform: translateX(-110%); transition: transform 200ms ease; }
   .sidebar.is-mobile-open { transform: translateX(0); }
@@ -587,8 +587,10 @@ a { color: inherit; }
   .drawer-close-button { width: 2.25rem; min-width: 2.25rem; height: 2.25rem; min-height: 2.25rem; }
   .topbar { min-height: 3.95rem; padding: 0 0.85rem; }
   .topbar-left, .topbar-actions { gap: 0.5rem; }
-  .breadcrumbs { gap: 0.4rem; font-size: 0.77rem; }
-  .breadcrumb-root, .demo-role-control > span { display: none; }
+  .breadcrumbs { min-width: 0; gap: 0.4rem; font-size: 0.77rem; }
+  .breadcrumb-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-actions { flex-shrink: 0; }
+  .breadcrumb-root, .breadcrumb-divider, .demo-role-control > span { display: none; }
   .demo-role-control .select-trigger { max-width: 6.6rem; min-height: 2.15rem; font-size: 0.72rem; }
   .main-content { padding: 1.55rem 1rem 2.25rem; }
   .placeholder-grid { grid-template-columns: 1fr; }
@@ -618,7 +620,7 @@ a { color: inherit; }
   .build-notice .preview-badge { display: none; }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 1024px) {
   .app-layout--inbox .app-main { height: 100dvh; }
   .app-layout--inbox .main-content { padding: 0.8rem; }
   .app-layout--inbox .inbox-heading { margin-bottom: 0.75rem; }
@@ -718,7 +720,7 @@ a { color: inherit; }
 .app-layout--preview.app-layout--inbox .app-main { min-height: 0; }
 .app-layout--preview.app-layout--inbox .topbar { position: relative; top: auto; flex-shrink: 0; }
 
-@media (max-width: 760px) {
+@media (max-width: 1024px) {
   .app-layout--preview.app-layout--inbox .app-main { height: calc(100dvh - var(--preview-banner-height)); }
 }
 

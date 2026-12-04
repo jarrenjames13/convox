@@ -1716,7 +1716,7 @@ export function InboxPreview() {
   useLayoutEffect(() => {
     const previousId = previousConversationIdRef.current;
     previousConversationIdRef.current = conversationId ?? null;
-    if (!window.matchMedia("(max-width: 760px)").matches) return;
+    if (!window.matchMedia("(max-width: 1024px)").matches) return;
     if (conversationId && previousId !== conversationId) {
       threadPaneRef.current?.focus();
     } else if (!conversationId && previousId) {

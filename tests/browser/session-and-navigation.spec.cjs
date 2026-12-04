@@ -525,3 +525,55 @@ test('recovers from a failed inbox request through its retry action', async ({ p
   await expect(page.getByText('No conversations are available yet.')).toBeVisible();
   expect(api.conversationRequests).toBeGreaterThan(1);
 });
+
+for (const { width, height } of [
+  { width: 360, height: 800 },
+  { width: 768, height: 1024 },
+  { width: 1024, height: 768 },
+  { width: 1440, height: 900 },
+]) {
+  test(`fits each role workspace at ${width} × ${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/preview');
+    const compact = width <= 1024;
+    const menu = page.getByRole('button', { name: 'Open navigation menu' });
+    const nav = page.getByRole('navigation', { name: 'Workspace destinations' });
+    const picker = page.getByRole('combobox', { name: 'Preview the app as a role' });
+    const checkWidth = async () => {
+      await expect.poll(() => page.evaluate(() => {
+        const main = document.querySelector('main');
+        if (document.documentElement.scrollWidth <= innerWidth && main.scrollWidth <= main.clientWidth) return [];
+        return [location.pathname, ...Array.from(main.querySelectorAll('*'))
+          .filter((element) => !element.closest('.scroll-area__viewport') && element.getBoundingClientRect().right > innerWidth + 1)
+          .slice(0, 12).map((element) => String(element.className))];
+      })).toEqual([]);
+    };
+    const open = async (name) => {
+      if (compact) await menu.click();
+      await nav.getByRole('link', { name, exact: true }).click();
+      await checkWidth();
+    };
+    const common = ['My Inbox', 'Quick replies', 'Mobile app'];
+    const supervisor = ['Dashboard', 'Page Telemetry', 'Agent Handoffs', 'Audit log', 'User management', 'Team & Routing'];
+    for (const [role, destinations] of [
+      ['Super Admin', [...common, ...supervisor, 'Facebook Pages']],
+      ['Admin', [...common, ...supervisor]],
+      ['Agent', common],
+    ]) {
+      await picker.click();
+      await page.getByRole('option', { name: role, exact: true }).click();
+      await open('My Inbox');
+      await expect(page.locator('.inbox-list-pane')).toBeVisible();
+      if (compact) await expect(page.locator('.inbox-thread-pane')).toBeHidden();
+      await page.getByRole('button', { name: /Sample contact 01/ }).click();
+      await expect(page.getByLabel('Reply message')).toBeVisible();
+      await checkWidth();
+      if (compact) {
+        await expect(page.locator('.inbox-list-pane')).toBeHidden();
+        await page.getByRole('button', { name: 'Back to conversations' }).click();
+        await expect(page.locator('.inbox-list-pane')).toBeVisible();
+      }
+      for (const name of destinations.slice(1)) await open(name);
+    }
+  });
+}
