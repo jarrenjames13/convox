@@ -8,7 +8,7 @@ export function checkManagedUsername(username: string, signal: AbortSignal) {
 }
 
 export function regenerateManagedCredentials(id: string) {
-  return apiRequest<{ username: string; temporaryPassword: string }>(
+  return apiRequest<{ username: string; temporaryPassword: string; signInUrl?: string | null }>(
     `/users/managed/${encodeURIComponent(id)}/temporary-credentials`, { method: "POST" },
   );
 }

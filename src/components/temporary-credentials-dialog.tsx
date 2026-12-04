@@ -8,6 +8,7 @@ import { Button } from "./ui/button";
 export interface TemporaryCredentials {
   username: string;
   temporaryPassword: string;
+  signInUrl?: string | null;
 }
 
 export function TemporaryCredentialsDialog({
@@ -92,10 +93,12 @@ export function TemporaryCredentialsDialog({
     };
   }, [onClose]);
 
+  const signInLine = credentials.signInUrl ? `\nSign in: ${credentials.signInUrl}` : "";
+
   async function copyCredentials() {
     try {
       await navigator.clipboard.writeText(
-        `Username: ${credentials.username}\n${passwordLabel}: ${credentials.temporaryPassword}`,
+        `Username: ${credentials.username}\n${passwordLabel}: ${credentials.temporaryPassword}${signInLine}`,
       );
       toast.success("Credentials copied");
     } catch {
@@ -143,10 +146,16 @@ export function TemporaryCredentialsDialog({
               <dt>{passwordLabel}</dt>
               <dd><code>{credentials.temporaryPassword}</code></dd>
             </div>
+            {credentials.signInUrl && (
+              <div>
+                <dt>Sign-in link</dt>
+                <dd>{credentials.signInUrl}</dd>
+              </div>
+            )}
           </dl>
           <div className="credential-actions">
             <Button
-              aria-label="Copy username and password"
+              aria-label={credentials.signInUrl ? "Copy login details" : "Copy username and password"}
               className="copy-credentials-button"
               onClick={copyCredentials}
               variant="outline"

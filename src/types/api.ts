@@ -191,6 +191,7 @@ export interface CreateAgentDto {
 export interface CreateAgentCredentialsDto {
   username: string;
   temporaryPassword: string;
+  signInUrl?: string | null;
 }
 
 export interface CreateAgentResponseDto {
@@ -356,6 +357,7 @@ export interface AdminCreatedUserDto {
 export interface CreatedAdminCredentialsDto {
   username: string;
   temporaryPassword: string;
+  signInUrl?: string | null;
 }
 
 export interface CreateAdminResponseDto {

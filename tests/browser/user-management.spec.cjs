@@ -50,7 +50,7 @@ for (const role of ['SUPER_ADMIN', 'ADMIN']) {
           isEnabled: true, maxActiveConversations: pageLimit }] });
       }
       if (path === '/api/v1/users/admins') {
-        if (request.method() === 'POST') return route.fulfill({ json: { credentials: { username: 'new-admin', temporaryPassword: 'synthetic-temp-password' } } });
+        if (request.method() === 'POST') return route.fulfill({ json: { credentials: { username: 'new-admin', temporaryPassword: 'synthetic-temp-password', signInUrl: 'https://convox.example.test/login' } } });
         adminListRequests += 1;
         return route.fulfill({ json: adminDeleted ? [] : [admin] });
       }
@@ -61,7 +61,7 @@ for (const role of ['SUPER_ADMIN', 'ADMIN']) {
         return route.fulfill({ json: { openConversations: 3 } });
       }
       if (path === '/api/v1/users/managed/campus-admin/temporary-credentials') {
-        return route.fulfill({ json: { username: admin.username, temporaryPassword: 'synthetic-regenerated-password' } });
+        return route.fulfill({ json: { username: admin.username, temporaryPassword: 'synthetic-regenerated-password', signInUrl: 'https://convox.example.test/login' } });
       }
       if (path === '/api/v1/users/managed/campus-admin' && request.method() === 'DELETE') {
         adminDeleted = true;
@@ -119,6 +119,7 @@ for (const role of ['SUPER_ADMIN', 'ADMIN']) {
       await submitAccount.click();
       const dialog = page.getByRole('dialog', { name: 'Save these sign-in details' });
       await expect(dialog.getByText('synthetic-temp-password')).toBeVisible();
+      await expect(dialog.getByText('https://convox.example.test/login')).toBeVisible();
       expect(await originalDialog.evaluate((element) => element.isConnected && element.matches(':modal'))).toBe(true);
       await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog.getByText(/You haven’t copied these credentials/)).toBeVisible();
@@ -133,7 +134,7 @@ for (const role of ['SUPER_ADMIN', 'ADMIN']) {
       expect(await page.evaluate(() => window.copiedLoginDetails))
         .toBe(`Username: new-admin
 Temporary password: synthetic-temp-password
-Sign in: ${new URL('/login', page.url()).href}`);
+Sign in: https://convox.example.test/login`);
       await dialog.getByRole('button', { name: 'Done' }).click();
       await expect(dialog).toHaveCount(0);
       await adminButton.click();
@@ -149,6 +150,8 @@ Sign in: ${new URL('/login', page.url()).href}`);
       await page.getByRole('button', { name: 'Reset password' }).click();
       await page.getByRole('button', { name: 'Confirm reset' }).click();
       await expect(dialog.getByText('synthetic-regenerated-password')).toBeVisible();
+      await dialog.getByRole('button', { name: 'Copy login details' }).click();
+      expect(await page.evaluate(() => window.copiedLoginDetails)).toContain('Sign in: https://convox.example.test/login');
       await dialog.getByRole('button', { name: 'Done' }).click();
       await page.getByRole('button', { name: 'Delete account' }).click();
       expect(adminDeleted).toBe(false);

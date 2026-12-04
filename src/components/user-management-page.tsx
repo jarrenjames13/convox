@@ -97,7 +97,7 @@ export function UserManagementPage() {
 
   async function copyCredentials(kind: "password" | "details") {
     if (!credentials) return;
-    const loginUrl = new URL("/login", window.location.origin).href;
+    const loginUrl = credentials.signInUrl ?? new URL("/login", window.location.origin).href;
     try {
       await navigator.clipboard.writeText(
         kind === "password" ? credentials.temporaryPassword : `Username: ${credentials.username}\nTemporary password: ${credentials.temporaryPassword}\nSign in: ${loginUrl}`,
@@ -138,7 +138,7 @@ export function UserManagementPage() {
               <dl className="credential-values">
                 <div><dt>Username</dt><dd><code>{credentials.username}</code></dd></div>
                 <div><dt>Temporary password</dt><dd><code>{credentials.temporaryPassword}</code></dd></div>
-                <div><dt>Sign-in link</dt><dd>{new URL("/login", window.location.origin).href}</dd></div>
+                <div><dt>Sign-in link</dt><dd>{credentials.signInUrl ?? new URL("/login", window.location.origin).href}</dd></div>
               </dl>
               <div className="add-account-actions">
                 <Button variant="ghost" onClick={() => void copyCredentials("password")}>
