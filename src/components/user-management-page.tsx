@@ -138,8 +138,7 @@ export function UserManagementPage() {
         {isSuperAdmin && (
           <Card className="team-account-card" as="section" aria-labelledby="create-admin-title">
             <div className="team-account-heading">
-              <p className="eyebrow">Super Admin</p>
-              <h2 id="create-admin-title">Create an admin account</h2>
+              <h2 id="create-admin-title">Create an Admin account</h2>
               <p>Admins can manage agents, routing, and workspace reports.</p>
             </div>
             <form className="team-account-form" onSubmit={handleCreateAdmin}>
