@@ -50,8 +50,8 @@ export function PasswordResetScreen() {
     <div className="public-layout">
       <header className="public-topbar">
         <Link className="brand brand--public" to="/login" aria-label="Convox sign in">
-          <span className="brand-mark" aria-hidden="true">C</span>
-          <span>convox</span>
+          <span className="brand-mark" aria-hidden="true" />
+          <span>convo<span className="brand-accent">x</span></span>
         </Link>
         <ThemeToggle />
       </header>
@@ -101,6 +101,7 @@ export function PasswordResetScreen() {
               <Button className="public-submit" disabled={submitting} type="submit">
                 {submitting ? 'Saving…' : 'Reset password'}
               </Button>
+              <p className="public-footer"><Link to="/forgot-password">Request a new reset link</Link></p>
               <p className="public-footer"><Link to="/login">Back to sign in</Link></p>
             </form>
           )}
