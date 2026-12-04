@@ -357,11 +357,27 @@ function messageFallback(message: ConversationMessageResponseDto) {
   }
 }
 
+function ConversationSkeleton({ count, label }: { count: number; label: string }) {
+  return (
+    <div role="status">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: count }, (_, index) => (
+        <div className="inbox-conversation-skeleton" key={index} aria-hidden="true">
+          <span className="inbox-conversation-skeleton__avatar" />
+          <span className="inbox-conversation-skeleton__lines"><span /><span /></span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function metaSystemNote(message: ConversationMessageResponseDto): string | null {
   const text = message.content?.trim();
   if (!text) return null;
   if (message.replyOrigin === "system") return text;
-  if (message.replyOrigin || message.direction !== "OUTBOUND" || message.senderType !== "PAGE") return null;
+  if (message.direction !== "OUTBOUND" || message.senderType !== "PAGE") return null;
+  if (/^.+ replied to (?:a|your) post[.!]?$/i.test(text)) return text;
+  if (message.replyOrigin) return null;
 
   const tags = message.metadata?.tags;
   const entries = tags && typeof tags === "object" && "data" in tags ? tags.data : tags;
@@ -387,7 +403,7 @@ function messageSender(message: ConversationMessageResponseDto) {
     case "CUSTOMER":
       return "Customer";
     case "AGENT":
-      return "Agent";
+      return message.senderName?.trim() || "Convox user";
     case "PAGE":
       if (message.replyOrigin === "automated") return "Page · Automated";
       if (["unverified", "unknown", "likely_human"].includes(message.replyOrigin ?? "")) return "Page · Unverified";
@@ -551,6 +567,8 @@ export function InboxPreview() {
   });
   const [mediaViewer, setMediaViewer] = useState<{ threadKey: string; attachment: Attachment } | null>(null);
   const [revokedThreadKey, setRevokedThreadKey] = useState<string | null>(null);
+  const conversationViewportRef = useRef<HTMLDivElement>(null);
+  const nextConversationPageRef = useRef<HTMLDivElement>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
   const threadPaneRef = useRef<HTMLDivElement>(null);
   const listHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -823,6 +841,25 @@ export function InboxPreview() {
         conversationQuery.data?.pageId,
     ),
   });
+
+  const {
+    fetchNextPage: fetchNextConversationPage,
+    hasNextPage: hasNextConversationPage,
+    isFetching: isFetchingConversations,
+    isFetchNextPageError: isConversationPaginationError,
+  } = conversationsQuery;
+
+  useEffect(() => {
+    const root = conversationViewportRef.current;
+    const target = nextConversationPageRef.current;
+    if (!root || !target || !hasNextConversationPage ||
+        isFetchingConversations || isConversationPaginationError) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) void fetchNextConversationPage({ cancelRefetch: false });
+    }, { root, rootMargin: "0px 0px 160px 0px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [fetchNextConversationPage, hasNextConversationPage, isFetchingConversations, isConversationPaginationError]);
 
   const messagesQuery = useInfiniteQuery({
     queryKey: ["conversation-messages", user?.id, isDemo, conversationId],
@@ -1464,10 +1501,20 @@ export function InboxPreview() {
     }
   }
 
-  const conversationItems =
-    conversationsQuery.data?.pages.flatMap((page) => page.items) ?? [];
+  const conversationItems = useMemo(() => {
+    const items = conversationsQuery.data?.pages.flatMap((page) => page.items) ?? [];
+    const seen = new Set<string>();
+    return items.filter(({ id }) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  }, [conversationsQuery.data]);
   const conversationTotal = conversationsQuery.data?.pages[0]?.total ?? 0;
   const conversation = conversationQuery.data;
+  const manualAssignments = isSupervisor
+    ? conversation?.assignments.filter(({ assignmentType }) => assignmentType === "MANUAL" || assignmentType === "TRANSFER") ?? []
+    : [];
   const selectedAssignmentId = assignmentSelection.key === conversation?.id
     ? assignmentSelection.value
     : conversation?.assignedAgentId ?? "";
@@ -1512,6 +1559,7 @@ export function InboxPreview() {
   );
   const newestUnverifiedReply = conversation && needsReply(conversation)
     ? timelineMessages.filter((message) =>
+        !metaSystemNote(message) &&
         ["unverified", "unknown", "likely_human"].includes(message.replyOrigin ?? "") &&
         Boolean(conversation.lastInboundAt && Date.parse(message.sentAt) >= Date.parse(conversation.lastInboundAt)),
       ).at(-1)
@@ -1693,10 +1741,17 @@ export function InboxPreview() {
   }
 
   function loadOlderMessages() {
-    if (!messageListRef.current || !messagesQuery.hasNextPage || messagesQuery.isFetchingNextPage) return;
+    if (!messageListRef.current || !messagesQuery.hasNextPage || messagesQuery.isFetching) {
+      return;
+    }
     previousScrollHeightRef.current = messageListRef.current.scrollHeight;
     pendingScrollConversationIdRef.current = conversationId ?? null;
-    void messagesQuery.fetchNextPage();
+    void messagesQuery.fetchNextPage({ cancelRefetch: false }).then((result) => {
+      if (result.isFetchNextPageError && pendingScrollConversationIdRef.current === conversationId) {
+        previousScrollHeightRef.current = null;
+        pendingScrollConversationIdRef.current = null;
+      }
+    });
   }
 
   const availablePageCount = user?.role === "AGENT" ? agentInboxPages?.items.length : pagesQuery.data?.length;
@@ -1878,12 +1933,13 @@ export function InboxPreview() {
             </div>
           )}
           {reviewOnly && bulkReviewFeedback && <p role="status" className="inbox-bulk-feedback">{bulkReviewFeedback}</p>}
-          <ScrollArea className="inbox-list-scroll">
+          <ScrollArea
+            className="inbox-list-scroll"
+            viewportRef={conversationViewportRef}
+            viewportProps={{ role: "region", "aria-label": "Conversation list", tabIndex: 0 }}
+          >
             {conversationsQuery.isPending ? (
-              <div className="inbox-loading" role="status">
-                <span className="loading-dot" aria-hidden="true" />
-                <span>Loading conversations…</span>
-              </div>
+              <ConversationSkeleton count={6} label="Loading conversations…" />
             ) : conversationsQuery.isError &&
               ([401, 403].includes(conversationListErrorStatus ?? 0) || conversationItems.length === 0) ? (
               <div className="inbox-state">
@@ -1995,20 +2051,26 @@ export function InboxPreview() {
                     </li>
                   ))}
                 </ul>
-                {conversationsQuery.isError && (
+                {conversationsQuery.isError && !isConversationPaginationError && (
                   <p className="inbox-inline-error" role="status">
                     Refresh failed. Showing the conversations already loaded.
                   </p>
                 )}
-                {conversationsQuery.hasNextPage && (
-                  <Button
-                    className="inbox-load-more"
-                    disabled={conversationsQuery.isFetchingNextPage}
-                    onClick={() => void conversationsQuery.fetchNextPage()}
-                    variant="outline"
-                  >
-                    {conversationsQuery.isFetchingNextPage ? "Loading…" : "Load more conversations"}
-                  </Button>
+                {conversationsQuery.isFetchingNextPage ? (
+                  <ConversationSkeleton count={2} label="Loading more conversations…" />
+                ) : isConversationPaginationError ? (
+                  <>
+                    <p className="inbox-inline-error" role="alert">More conversations could not be loaded.</p>
+                    <Button
+                      className="inbox-load-more"
+                      onClick={() => void fetchNextConversationPage({ cancelRefetch: false })}
+                      variant="outline"
+                    >
+                      Retry loading conversations
+                    </Button>
+                  </>
+                ) : hasNextConversationPage && (
+                  <div ref={nextConversationPageRef} aria-hidden="true" style={{ height: 1 }} />
                 )}
               </>
             )}
@@ -2303,6 +2365,23 @@ export function InboxPreview() {
                   )}
                 </div>
               </header>
+              {manualAssignments.length > 0 && (
+                <details className="inbox-assignment-history">
+                  <summary>Recent manual assignments</summary>
+                  <ol>
+                    {manualAssignments.map((assignment) => (
+                      <li key={assignment.id}>
+                        <strong>{assignment.assignedBy?.fullName || "Convox user"}</strong>
+                        {assignment.fromAgentId ? (
+                          <> reassigned the conversation from <strong>{assignment.fromAgent?.fullName || "Agent"}</strong> to </>
+                        ) : " assigned the conversation to "}
+                        <strong>{assignment.toAgent.fullName || "Agent"}</strong>
+                        {" · "}<time dateTime={assignment.createdAt}>{formatTime(assignment.createdAt)}</time>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
               <p className="sr-only" role="status">{replyReviewAnnouncement}</p>
               {threadActionFeedback?.conversationId === conversation.id && (
                 <p
@@ -2316,7 +2395,7 @@ export function InboxPreview() {
               {messagesQuery.hasNextPage && (
                 <div className="inbox-history-toolbar">
                   <Button
-                    disabled={messagesQuery.isFetchingNextPage}
+                    disabled={messagesQuery.isFetching}
                     onClick={() => loadOlderMessages()}
                     size="small"
                     variant="outline"
@@ -2346,7 +2425,14 @@ export function InboxPreview() {
               <ScrollArea
                 className="inbox-message-list"
                 viewportRef={messageListRef}
-                viewportProps={{ role: "region", "aria-label": "Conversation message history", tabIndex: 0 }}
+                viewportProps={{
+                  role: "region", "aria-label": "Conversation message history", tabIndex: 0,
+                  onScroll: ({ currentTarget }) => {
+                    if (currentTarget.scrollTop <= 120 && !messagesQuery.isFetchNextPageError) {
+                      loadOlderMessages();
+                    }
+                  },
+                }}
               >
                 {messagesQuery.isPending ? (
                   <div className="inbox-state" role="status">
@@ -2422,12 +2508,15 @@ export function InboxPreview() {
                               <MessageBody
                                 metadata={demoRoleControls ? null : message.metadata}
                                 messageType={message.messageType}
-                                sender={messageSender(message)}
+                                sender={message.senderType === "AGENT" ? undefined : messageSender(message)}
                                 unverified={message.senderType === "PAGE" && ["unverified", "unknown", "likely_human"].includes(message.replyOrigin ?? "")}
                                 text={message.content}
                                 fallback={messageFallback(message)}
                                 onExpand={openAttachment}
                               />
+                              {message.senderType === "AGENT" && (
+                                <p className="inbox-sender-attribution">Sent by <strong>{messageSender(message)}</strong></p>
+                              )}
                               <div className="inbox-message-reply-evidence">
                                 <time dateTime={message.sentAt} title={formatTime(message.sentAt)}>{messageTimeFormatter.format(new Date(message.sentAt))}</time>
                                 {message.replyOrigin === "automated" && <>

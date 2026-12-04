@@ -501,6 +501,7 @@ export interface ConversationMessageResponseDto {
   direction: MessageDirection;
   senderType: MessageSenderType;
   senderId: UUID | null;
+  senderName?: string;
   messageType: MessageType;
   content: string | null;
   metadata: Record<string, unknown> | null;

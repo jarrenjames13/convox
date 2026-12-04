@@ -76,13 +76,14 @@ function pageFor(id) {
   return { id: page.id, name: page.name };
 }
 
-function message({ id, conversationId, content, direction, senderType, senderId, sentAt }) {
+function message({ id, conversationId, content, direction, senderType, senderId, senderName, sentAt }) {
   return {
     id,
     conversationId,
     direction,
     senderType,
     senderId,
+    senderName,
     messageType: 'TEXT',
     content,
     metadata: null,
@@ -470,8 +471,9 @@ function createServer({
             conversationId: record.id,
             content: body.text,
             direction: 'OUTBOUND',
-            senderType: 'PAGE',
-            senderId: null,
+            senderType: 'AGENT',
+            senderId: user.id,
+            senderName: user.fullName,
             sentAt: '2026-11-28T03:00:00.000Z',
           });
           record.messages.push(sentReply);
@@ -726,6 +728,7 @@ test('agent filters assigned work, pages history, replies once, and resolves the
   await waitForSendStatus(server, 0, 'SENT');
   await expect(page.getByText('Reply sent.', { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(history.getByText(reply, { exact: true })).toHaveCount(1);
+  await expect(history.locator(".inbox-message").filter({ hasText: reply }).getByText("Sent by Browser Agent", { exact: true })).toBeVisible();
   expect(server.sends).toHaveLength(1);
   expect(server.sends[0].text).toBe(reply);
 
@@ -911,6 +914,7 @@ test('renders Messenger webhook images, history videos and document cards', asyn
       { content: 'Lead stage set to Qualified', metadata: null },
       { content: 'Sample Agent assigned this conversation to Alex Agent.', metadata: null },
       { content: 'Sample Customer replied to an ad.', metadata: null, replyOrigin: 'system' },
+      { content: 'Sample Contact replied to a post. ', metadata: null, replyOrigin: 'automated' },
       { content: 'Ginawa ng Facebook ang chat na ito dahil nag-comment si Sample Customer sa iyong post.', metadata: { tags: { data: [{ name: 'source:pages:private_reply' }] } }, replyOrigin: 'system', direction: 'INBOUND', senderType: 'CUSTOMER' },
       { content: 'Your conversation was updated.', metadata: { tags: { data: [{ name: 'admin_text' }] } } },
     ].map((note, index) => ({
@@ -938,7 +942,8 @@ test('renders Messenger webhook images, history videos and document cards', asyn
 
   await expect(thread.getByRole('img', { name: 'Sample screenshot' })).toHaveAttribute('src', `${host}/photo.png`);
   const notes = thread.locator('.inbox-system-note');
-  await expect(notes).toHaveCount(5);
+  await expect(notes).toHaveCount(6);
+  await expect(notes.getByText('Sample Contact replied to a post', { exact: true })).toBeVisible();
   await expect(notes.getByText('Sample Customer replied to an ad', { exact: true })).toBeVisible();
   await expect(notes.getByText(/Ginawa ng Facebook ang chat na ito/)).toBeVisible();
   await expect(notes.getByText('Lead stage set to Qualified')).toBeVisible();
@@ -1287,6 +1292,12 @@ test('supervisor transfers a conversation and the former agent loses thread acce
     toAgentId: SECOND_AGENT_ID,
   });
 
+  await expect(agentPage.getByText('Recent manual assignments', { exact: true })).toHaveCount(0);
+  await supervisorPage.getByText('Recent manual assignments', { exact: true }).click();
+  await expect(supervisorPage.locator('.inbox-assignment-history li')).toContainText(
+    /Browser Supervisor reassigned the conversation from Browser Agent to Second Agent/,
+  );
+
   await agentPage.reload();
   await expect(agentPage.getByText('You no longer have access to this conversation.')).toBeVisible();
   await expect(agentPage.getByRole('button', { name: 'Back to inbox' })).toBeVisible();
@@ -1565,4 +1576,60 @@ test('checks an unknown reply status without offering or sending a duplicate', a
 
   expect(server.sends).toHaveLength(1);
   expect(server.sends[0].text).toBe(reply);
+});
+
+test('loads more conversations and older messages when scrolled', async ({ page, context }) => {
+  const server = createServer();
+  const { handle } = server;
+  const olderCursors = [];
+  let originalConversation;
+  server.handle = async (request) => {
+    const url = new URL(request.url());
+    const response = await handle(request);
+    if (response.status !== 200 || request.method() !== 'GET') return response;
+    if (url.pathname === '/api/v1/conversations' && !url.searchParams.has('unverifiedPageRepliesOnly')) {
+      const { items } = response.body;
+      const original = originalConversation ??= items.find(({ id }) => id === CONVERSATION_ONE_ID) ?? items[0];
+      if (!original) return response;
+      const next = response.body.page === 2;
+      if (next) await new Promise((resolve) => setTimeout(resolve, 750));
+      return { ...response, body: { ...response.body, total: 51, items: next
+        ? [{ ...original, id: 'extra-conversation', contact: { ...original.contact, displayName: 'Next page contact' } }]
+        : [original, ...Array.from({ length: 49 }, (_, index) => ({
+          ...original, id: `filler-${index}`, contact: { ...original.contact, displayName: `Contact ${index}` },
+        }))] } };
+    }
+    if (url.pathname === `/api/v1/conversations/${CONVERSATION_ONE_ID}/messages`) {
+      const before = url.searchParams.get('before');
+      if (before) {
+        olderCursors.push(before);
+        return response;
+      }
+      const [latest] = response.body.items;
+      return { ...response, body: { ...response.body, items: [
+        latest, ...Array.from({ length: 30 }, (_, index) => ({
+          ...latest, id: `filler-${index}`, content: `Recent message ${index}`,
+        })),
+      ] } };
+    }
+    return response;
+  };
+  await installSyntheticApi(context, server);
+  await signIn(page);
+  const list = page.locator('.inbox-list-scroll > .scroll-area__viewport');
+  await expect(page.getByRole('button', { name: /Synthetic Customer/ })).toBeVisible();
+  await expect(page.getByText('Next page contact', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Load more conversations' })).toHaveCount(0);
+  await list.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await expect(page.getByText('Loading more conversations…', { exact: true })).toBeAttached();
+  await expect(list.locator('.inbox-conversation-skeleton')).toHaveCount(2);
+  await expect(page.getByText('Next page contact', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /Synthetic Customer/ }).click();
+  const history = page.getByRole('region', { name: 'Conversation message history' });
+  await expect(history.getByText('Recent message 0', { exact: true })).toBeVisible();
+  expect(olderCursors).toEqual([]);
+  await history.evaluate((node) => { node.scrollTop = 0; });
+  await expect(history.getByText('Earlier customer question', { exact: true })).toBeAttached();
+  expect(olderCursors).toEqual([OLDER_MESSAGE_ID]);
+  await expect.poll(() => history.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
 });
