@@ -278,7 +278,7 @@ export interface SetPageActiveDto {
   isActive: boolean;
 }
 
-export type PageHistorySyncMode = 'INITIAL_BACKFILL' | 'BACKFILL' | 'RECONCILIATION';
+export type PageHistorySyncMode = 'INITIAL_BACKFILL' | 'BACKFILL' | 'RECONCILIATION' | 'FULL_HISTORY_VERIFICATION';
 export type PageHistorySyncStatus =
   | 'QUEUED'
   | 'RUNNING'

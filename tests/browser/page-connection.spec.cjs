@@ -90,6 +90,13 @@ test('lets Super Admins reconcile missed live messages while earlier history is 
   await expect.poll(() => syncRequests).toEqual([{ mode: 'RECONCILIATION' }]);
 });
 
+test('queues full history verification separately from reconciliation', async ({ page }) => {
+  const { syncRequests } = await openPageSettings(page, undefined, true);
+  await page.getByRole('button', { name: 'Verify full history' }).click();
+  await expect.poll(() => syncRequests).toEqual([{ mode: 'FULL_HISTORY_VERIFICATION' }]);
+  await expect(page.getByText('Full history verification queued.', { exact: false })).toBeVisible();
+});
+
 test('shows a high-contrast Page connection failure in dark mode', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   const { failure } = await openPageSettings(page);

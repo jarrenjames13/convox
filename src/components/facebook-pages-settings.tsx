@@ -148,6 +148,8 @@ function syncModeLabel(mode: PageHistorySyncMode) {
       return "History backfill";
     case "RECONCILIATION":
       return "Reconciliation";
+    case "FULL_HISTORY_VERIFICATION":
+      return "Full history verification";
   }
 }
 
@@ -708,8 +710,20 @@ export function FacebookPagesSettingsPage() {
                     ? "Starting…"
                     : "Run reconciliation"}
                 </Button>
+                <Button
+                  disabled={!canRunSync || syncRunsQuery.isPending}
+                  onClick={() => void handleStartSync("FULL_HISTORY_VERIFICATION")}
+                  variant="outline"
+                >
+                  {pendingAction === "sync:FULL_HISTORY_VERIFICATION"
+                    ? "Starting…"
+                    : "Verify full history"}
+                </Button>
               </div>
 
+              <p className="page-sync-note">
+                Full history verification scans from the configured conversation start date, imports missing messages, and updates history coverage.
+              </p>
               {selectedPage.backfillPending && (
                 <p className="page-sync-note" role="status">
                   Backfill stays pending until the earlier history import completes. Reconciliation recovers missed live messages separately.
