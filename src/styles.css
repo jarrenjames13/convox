@@ -540,7 +540,8 @@ a { color: inherit; }
 .optional-linking-note p { margin: 0; }
 .sign-out-button { justify-self: center; }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 80; background: rgb(18 0 0 / 58%); backdrop-filter: blur(3px); }
-.dialog-backdrop .scroll-area__viewport > div { display: grid !important; min-height: 100%; place-items: center; padding: 1rem; }
+.credential-dialog-scroll { height: 100%; }
+.credential-dialog-scroll .scroll-area__viewport > div { display: grid !important; min-height: 100%; place-items: center; padding: 1rem; }
 .credential-dialog { width: min(100%, 32rem); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-raised); box-shadow: 0 24px 80px rgb(0 0 0 / 30%); padding: 1.5rem; }
 .credential-dialog-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.9rem; }
 .credential-dialog-icon { display: grid; width: 2.65rem; height: 2.65rem; place-items: center; border-radius: 0.85rem; background: color-mix(in srgb, var(--success) 13%, var(--surface-raised)); color: var(--success); }

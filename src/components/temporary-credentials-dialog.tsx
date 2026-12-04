@@ -37,6 +37,9 @@ export function TemporaryCredentialsDialog({
     const previousFocus = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
+    const root = document.documentElement;
+    const previousOverflow = root.style.overflow;
+    root.style.overflow = "hidden";
     const wasInert = background?.inert ?? false;
     const previousAriaHidden = background
       ? background.getAttribute("aria-hidden")
@@ -52,7 +55,7 @@ export function TemporaryCredentialsDialog({
           "button:not([disabled]), a[href], input:not([disabled])",
         ) ?? [],
       );
-    focusable()[0]?.focus();
+    focusable()[0]?.focus({ preventScroll: true });
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -76,6 +79,7 @@ export function TemporaryCredentialsDialog({
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
+      root.style.overflow = previousOverflow;
       if (background) {
         background.inert = wasInert;
         if (previousAriaHidden === null) {
@@ -84,7 +88,7 @@ export function TemporaryCredentialsDialog({
           background.setAttribute("aria-hidden", previousAriaHidden);
         }
       }
-      if (previousFocus?.isConnected) previousFocus.focus();
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
     };
   }, [onClose]);
 
@@ -100,61 +104,63 @@ export function TemporaryCredentialsDialog({
   }
 
   return createPortal(
-    <ScrollArea className="dialog-backdrop">
-      <section
-        aria-describedby="credential-dialog-description"
-        aria-labelledby="credential-dialog-title"
-        aria-modal="true"
-        className="credential-dialog"
-        ref={dialogRef}
-        role="dialog"
-        tabIndex={-1}
-      >
-        <div className="credential-dialog-heading">
-          <span className="credential-dialog-icon" aria-hidden="true">
-            <ShieldCheck size={22} />
-          </span>
-          <Button
-            aria-label="Close credentials"
-            className="credential-close"
-            onClick={onClose}
-            size="icon"
-            variant="ghost"
-          >
-            <X aria-hidden="true" size={18} />
-          </Button>
-        </div>
-        <p className="eyebrow">{eyebrow}</p>
-        <h2 id="credential-dialog-title">{title}</h2>
-        <p className="credential-warning" id="credential-dialog-description">
-          {description}
-        </p>
-        <dl className="credential-values">
-          <div>
-            <dt>Username</dt>
-            <dd><code>{credentials.username}</code></dd>
+    <div className="dialog-backdrop">
+      <ScrollArea className="credential-dialog-scroll">
+        <section
+          aria-describedby="credential-dialog-description"
+          aria-labelledby="credential-dialog-title"
+          aria-modal="true"
+          className="credential-dialog"
+          ref={dialogRef}
+          role="dialog"
+          tabIndex={-1}
+        >
+          <div className="credential-dialog-heading">
+            <span className="credential-dialog-icon" aria-hidden="true">
+              <ShieldCheck size={22} />
+            </span>
+            <Button
+              aria-label="Close credentials"
+              className="credential-close"
+              onClick={onClose}
+              size="icon"
+              variant="ghost"
+            >
+              <X aria-hidden="true" size={18} />
+            </Button>
           </div>
-          <div>
-            <dt>{passwordLabel}</dt>
-            <dd><code>{credentials.temporaryPassword}</code></dd>
+          <p className="eyebrow">{eyebrow}</p>
+          <h2 id="credential-dialog-title">{title}</h2>
+          <p className="credential-warning" id="credential-dialog-description">
+            {description}
+          </p>
+          <dl className="credential-values">
+            <div>
+              <dt>Username</dt>
+              <dd><code>{credentials.username}</code></dd>
+            </div>
+            <div>
+              <dt>{passwordLabel}</dt>
+              <dd><code>{credentials.temporaryPassword}</code></dd>
+            </div>
+          </dl>
+          <div className="credential-actions">
+            <Button
+              aria-label="Copy username and password"
+              className="copy-credentials-button"
+              onClick={copyCredentials}
+              variant="outline"
+            >
+              <Copy aria-hidden="true" size={16} />
+              Copy credentials
+            </Button>
+            <Button className="public-submit" onClick={onClose}>
+              {dismissLabel} <Check aria-hidden="true" size={16} />
+            </Button>
           </div>
-        </dl>
-        <div className="credential-actions">
-          <Button
-            aria-label="Copy username and password"
-            className="copy-credentials-button"
-            onClick={copyCredentials}
-            variant="outline"
-          >
-            <Copy aria-hidden="true" size={16} />
-            Copy credentials
-          </Button>
-          <Button className="public-submit" onClick={onClose}>
-            {dismissLabel} <Check aria-hidden="true" size={16} />
-          </Button>
-        </div>
-      </section>
-    </ScrollArea>,
+        </section>
+      </ScrollArea>
+    </div>,
     document.body,
   );
 }

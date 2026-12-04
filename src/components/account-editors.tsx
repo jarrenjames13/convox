@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, changeOwnPassword, updateOwnProfile } from "../lib/api";
 import { useSession, type SessionUser } from "../lib/session-context";
@@ -12,10 +13,13 @@ type EditorActions = {
   onSaved: (notice: string) => void;
 };
 
-function AccountEditorDialog({ title, description, pending, onCancel, children }: {
+export function AccountEditorDialog({ title, description, pending, dismissible, managed, danger, onCancel, children }: {
   title: string;
   description: string;
   pending?: boolean;
+  dismissible?: boolean;
+  managed?: boolean;
+  danger?: boolean;
   onCancel: () => void;
   children: ReactNode;
 }) {
@@ -36,16 +40,25 @@ function AccountEditorDialog({ title, description, pending, onCancel, children }
     <dialog
       aria-labelledby="account-editor-title"
       aria-describedby="account-editor-description"
-      className="account-editor-dialog"
+      className={`account-editor-dialog${managed ? " account-management-dialog" : ""}${danger ? " account-management-dialog--danger" : ""}`}
+      role={danger ? "alertdialog" : undefined}
       onCancel={(event) => {
         event.preventDefault();
         if (!pending) onCancel();
+      }}
+      onClick={(event) => {
+        if (!dismissible || pending || event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX >= bounds.right ||
+            event.clientY < bounds.top || event.clientY >= bounds.bottom) onCancel();
       }}
       ref={ref}
     >
       <ScrollArea className="account-editor-scroll">
         <div className="account-editor-content">
           <header className="account-editor-heading">
+            {dismissible && <Button className="account-editor-close" variant="ghost" size="icon"
+              type="button" aria-label="Close dialog" disabled={pending} onClick={onCancel}><X size={18} aria-hidden="true" /></Button>}
             <h2 id="account-editor-title">{title}</h2>
             <p className="account-settings-description" id="account-editor-description">{description}</p>
           </header>
