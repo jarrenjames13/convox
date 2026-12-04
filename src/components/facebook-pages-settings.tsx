@@ -225,7 +225,6 @@ export function FacebookPagesSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [pendingAction, setPendingAction] = useState("");
   const [formError, setFormError] = useState("");
-  const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
 
   const proposedCutoff = useMemo(
@@ -294,7 +293,6 @@ export function FacebookPagesSettingsPage() {
   function clearFeedback() {
     setFormError("");
     setActionError("");
-    setNotice("");
   }
 
   function startNewPage() {
@@ -408,13 +406,12 @@ export function FacebookPagesSettingsPage() {
   async function handleConnectionCheck() {
     if (!selectedPage || isDemo || !isSuperAdmin) return;
     setActionError("");
-    setNotice("");
     setPendingAction("connection");
     try {
       const result = await checkPageConnection(selectedPage.id);
       await refreshPages();
       if (result.verified) {
-        setNotice("Connection verified.");
+        toast.success("Connection verified.");
       } else {
         setActionError(result.message);
       }
@@ -429,7 +426,6 @@ export function FacebookPagesSettingsPage() {
   async function handleActiveChange(isActive: boolean) {
     if (!selectedPage || isDemo || !isSuperAdmin) return;
     setActionError("");
-    setNotice("");
     setPendingAction("active");
     try {
       await setPageActive(selectedPage.id, { isActive });
@@ -437,7 +433,7 @@ export function FacebookPagesSettingsPage() {
         refreshPages(),
         queryClient.invalidateQueries({ queryKey: ["facebook-pages"] }),
       ]);
-      setNotice(isActive ? "Page activated." : "Page deactivated.");
+      toast.success(isActive ? "Page activated." : "Page deactivated.");
     } catch {
       setActionError("The Page status could not be changed. Try again.");
       await refreshPages();
@@ -485,7 +481,7 @@ export function FacebookPagesSettingsPage() {
       const run = await requestPageHistorySync(pageId, mode);
       cacheSyncRun(pageId, run);
       await refreshPageDiagnostics(pageId);
-      setNotice(`${syncModeLabel(mode)} queued. Progress will update automatically.`);
+      toast.success(`${syncModeLabel(mode)} queued. Progress will update automatically.`);
     } catch {
       setActionError(
         "The Page history sync could not be started. Confirm the Page is active and configured, then try again.",
@@ -518,7 +514,7 @@ export function FacebookPagesSettingsPage() {
       const replayed = await replayPageHistorySyncRun(pageId, run.id);
       cacheSyncRun(pageId, replayed);
       await refreshPageDiagnostics(pageId);
-      setNotice(`${syncModeLabel(run.mode)} replay queued.`);
+      toast.success(`${syncModeLabel(run.mode)} replay queued.`);
     } catch {
       setActionError("The failed sync could not be replayed. Refresh the history and try again.");
       await refreshPageDiagnostics(pageId);
@@ -545,7 +541,7 @@ export function FacebookPagesSettingsPage() {
       await queryClient.invalidateQueries({
         queryKey: ["page-webhook-failures", pageId],
       });
-      setNotice("Webhook event replay accepted.");
+      toast.success("Webhook event replay accepted.");
     } catch {
       setActionError("The failed webhook event could not be replayed. Refresh the list and try again.");
       await queryClient.invalidateQueries({
@@ -876,8 +872,6 @@ export function FacebookPagesSettingsPage() {
           )}
 
           {actionError && <p className="form-error" role="alert">{actionError}</p>}
-
-          {notice && <p className="form-notice" role="status">{notice}</p>}
 
           <form className="page-settings-form" onSubmit={(event) => void handleSave(event)}>
             {!selectedPage && (

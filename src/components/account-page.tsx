@@ -1,4 +1,5 @@
 import { Facebook, KeyRound, Pencil } from "lucide-react";
+import { toast } from "sonner";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getFacebookLinkStatus, unlinkFacebook } from "../lib/api";
@@ -13,7 +14,6 @@ export function AccountPage() {
   const { user, isDemo, demoRoleControls } = useSession();
   const facebook = useFacebookAuthFlow();
   const [editor, setEditor] = useState<"profile" | "password" | null>(null);
-  const [accountNotice, setAccountNotice] = useState("");
   const [unlinking, setUnlinking] = useState(false);
   const [unlinkError, setUnlinkError] = useState("");
   const [unlinkNotice, setUnlinkNotice] = useState("");
@@ -40,13 +40,12 @@ export function AccountPage() {
   }
 
   function openEditor(next: "profile" | "password") {
-    setAccountNotice("");
     setEditor(next);
   }
 
   function finishEditing(notice: string) {
     setEditor(null);
-    setAccountNotice(notice);
+    toast.success(notice);
   }
 
   const displayName =
@@ -86,7 +85,6 @@ export function AccountPage() {
               <KeyRound aria-hidden="true" size={16} /> Change password
             </Button>
           </div>
-          {accountNotice && <p className="form-notice" role="status">{accountNotice}</p>}
         </Card>
 
         <Card className="account-settings-card" as="section" aria-labelledby="facebook-link-title">

@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Globe2, Pencil, Search, Zap } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
@@ -20,7 +21,7 @@ export function QuickRepliesManager() {
   const [content, setContent] = useState('');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
-  const [feedback, setFeedback] = useState<{ message: string; error?: boolean } | null>(null);
+  const [error, setError] = useState('');
   const query = useQuery({
     queryKey: ['quick-replies', 'library'],
     queryFn: () => listQuickReplies(),
@@ -37,21 +38,23 @@ export function QuickRepliesManager() {
       return editing ? updateQuickReply(editing.id, input) : createQuickReply(input);
     },
     onSuccess: async () => {
-      setFeedback({ message: editing ? 'Quick reply updated.' : 'Quick reply saved.' });
+      setError('');
+      toast.success(editing ? 'Quick reply updated.' : 'Quick reply saved.');
       resetEditor();
       await queryClient.invalidateQueries({ queryKey: ['quick-replies'] });
     },
-    onError: () => setFeedback({ message: 'Quick reply could not be saved.', error: true }),
+    onError: () => setError('Quick reply could not be saved.'),
   });
   const toggleMutation = useMutation({
     mutationFn: (item: QuickReplyDto) => item.isEnabled
       ? disableQuickReply(item.id)
       : updateQuickReply(item.id, { isEnabled: true }),
     onSuccess: async (item) => {
-      setFeedback({ message: item.isEnabled ? 'Quick reply enabled.' : 'Quick reply disabled.' });
+      setError('');
+      toast.success(item.isEnabled ? 'Quick reply enabled.' : 'Quick reply disabled.');
       await queryClient.invalidateQueries({ queryKey: ['quick-replies'] });
     },
-    onError: () => setFeedback({ message: 'Quick reply status could not be changed.', error: true }),
+    onError: () => setError('Quick reply status could not be changed.'),
   });
   const busy = saveMutation.isPending || toggleMutation.isPending;
 
@@ -65,14 +68,14 @@ export function QuickRepliesManager() {
     setEditing(item);
     setTitle(item.title);
     setContent(item.content);
-    setFeedback(null);
+    setError('');
     titleInput.current?.focus();
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !title.trim() || !content.trim()) return;
-    setFeedback(null);
+    setError('');
     saveMutation.mutate();
   }
 
@@ -99,11 +102,7 @@ export function QuickRepliesManager() {
           </Button>
           {editing && <Button disabled={busy} onClick={resetEditor} variant="ghost">Cancel</Button>}
         </div>
-        {feedback && (
-          <p className={feedback.error ? 'form-error' : 'quick-replies-manager__feedback'} role={feedback.error ? 'alert' : 'status'}>
-            {feedback.message}
-          </p>
-        )}
+        {error && <p className="form-error" role="alert">{error}</p>}
       </form>
 
       <section aria-labelledby="quick-reply-library-title" className="quick-replies-manager__library">
@@ -151,7 +150,7 @@ export function QuickRepliesManager() {
                     <Pencil aria-hidden="true" size={14} /> Edit
                   </Button>
                   <Button aria-label={`${item.isEnabled ? 'Disable' : 'Enable'} ${item.title}`} disabled={busy}
-                    onClick={() => { setFeedback(null); toggleMutation.mutate(item); }} size="small" variant="ghost">
+                    onClick={() => { setError(''); toggleMutation.mutate(item); }} size="small" variant="ghost">
                     {item.isEnabled ? 'Disable' : 'Enable'}
                   </Button>
                 </div>

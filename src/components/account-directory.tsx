@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { ApiError, getAgents } from "../lib/api";
@@ -19,7 +20,6 @@ export function AccountDirectory({ canManageAdmins }: { canManageAdmins: boolean
     enabled: canManageAdmins,
   });
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [notice, setNotice] = useState("");
   const accounts = [
     ...(canManageAdmins ? admins.data ?? [] : []),
     ...(agents.data ?? []).map(({ user }) => user),
@@ -33,7 +33,6 @@ export function AccountDirectory({ canManageAdmins }: { canManageAdmins: boolean
         <h2 id="managed-accounts-heading">Managed accounts</h2>
         <p>{canManageAdmins ? "Manage Admins and Agents." : "Manage Agent accounts."}</p>
       </header>
-      {notice && <p className="form-notice" role="status">{notice}</p>}
       {loading ? <p role="status">Loading accounts…</p> : failed ? (
         <div>
           <p className="form-error" role="alert">Accounts could not be loaded.</p>
@@ -49,9 +48,9 @@ export function AccountDirectory({ canManageAdmins }: { canManageAdmins: boolean
               account={account}
               editing={editingId === account.id}
               key={account.id}
-              onEdit={() => { setNotice(""); setEditingId(account.id); }}
+              onEdit={() => setEditingId(account.id)}
               onClose={() => setEditingId((current) => current === account.id ? null : current)}
-              onSaved={setNotice}
+              onSaved={(message) => { toast.success(message); }}
             />
           ))}
         </ul>
