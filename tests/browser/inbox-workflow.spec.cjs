@@ -1439,6 +1439,13 @@ test('selects a Facebook emoji without submitting the reply', async ({ page, con
   const thumbsUp = picker.getByRole('button', { name: '👍', exact: true });
   await draft.fill('Existing draft ');
   await choose.click();
+  const list = picker.locator('em-emoji-picker .scroll').first();
+  await expect(list).toHaveCSS('scrollbar-width', 'thin');
+  const widget = picker.locator('em-emoji-picker');
+  await expect(widget).not.toHaveAttribute('data-scrolling', '');
+  await list.evaluate((element) => { element.scrollTop = 120; });
+  await expect(widget).toHaveAttribute('data-scrolling', '');
+  await expect(widget).not.toHaveAttribute('data-scrolling', '');
   const search = picker.getByPlaceholder('Search');
   await search.fill('thumbs up');
   await expect(thumbsUp).toBeVisible();
@@ -1451,7 +1458,16 @@ test('selects a Facebook emoji without submitting the reply', async ({ page, con
   expect(server.sends).toHaveLength(0);
 
   await draft.fill('');
+  await page.setViewportSize({ width: 320, height: 568 });
   await choose.click();
+  const row = page.locator('.reply-composer__row');
+  await expect.poll(async () => {
+    const bounds = await picker.boundingBox();
+    const composer = await row.boundingBox();
+    return bounds && composer && bounds.x >= 0 && bounds.x + bounds.width <= 320 &&
+      bounds.y >= 0 && bounds.y + bounds.height <= composer.y;
+  }).toBe(true);
+  await expect(list).toBeVisible();
   await search.fill('thumbs up');
   await thumbsUp.click();
   await expect(draft).toHaveValue('👍');
