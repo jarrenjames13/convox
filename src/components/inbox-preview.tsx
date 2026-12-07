@@ -1,5 +1,6 @@
 import { getMessageAttachments, type Attachment } from "../lib/message-attachments";
-import { MediaViewer, MessageBody } from "./message-attachments";
+import { MessageBody } from "./message-attachments";
+import { Lightbox } from "./lightbox";
 import { ScrollArea } from "./ui/scroll-area";
 import { Select, SelectItem } from "./ui/select";
 import {
@@ -2642,10 +2643,10 @@ export function InboxPreview() {
         </Card>
       </div>
       {viewingAttachment && (
-        <MediaViewer
-          attachment={viewingAttachment}
+        <Lightbox
+          index={mediaGallery.findIndex((item) => item.url === viewingAttachment.url)}
           gallery={mediaGallery}
-          onSelect={openAttachment}
+          onIndexChange={(index) => openAttachment(mediaGallery[index])}
           onClose={() => setMediaViewer(null)}
           loadOlder={messagesQuery.hasNextPage ? () => loadOlderMessages() : undefined}
           loadingOlder={messagesQuery.isFetchingNextPage}

@@ -973,7 +973,25 @@ test('renders Messenger webhook images, history videos and document cards', asyn
   await expandImage.click();
   const imageViewer = page.getByRole('dialog', { name: 'Sample screenshot' });
   await expect(imageViewer.getByRole('img')).toHaveAttribute('src', `${host}/photo.png`);
-  await expect(imageViewer.getByRole('button', { name: 'Close media viewer' })).toBeFocused();
+  await expect(imageViewer).toBeFocused();
+  expect(await imageViewer.evaluate((dialog) => dialog.parentElement === document.body)).toBe(true);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
+  await page.keyboard.press('Shift+Tab');
+  await expect(imageViewer.getByRole('button', { name: 'View Sample recording (2)' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(imageViewer.getByRole('button', { name: 'Download media' })).toBeFocused();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (url) => { document.body.dataset.sharedMedia = url; } },
+    });
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') document.body.dataset.escaped = 'true';
+    });
+  });
+  await imageViewer.getByRole('button', { name: 'Share media' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-shared-media', `${host}/photo.png`);
   await expect(imageViewer.getByText('1 / 2')).toBeVisible();
   const image = imageViewer.getByRole('img', { name: 'Sample screenshot' });
   await expect.poll(async () => (await image.boundingBox()).width).toBeGreaterThan(400);
@@ -1013,6 +1031,8 @@ test('renders Messenger webhook images, history videos and document cards', asyn
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(expandImage).toBeFocused();
+  expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden');
+  expect(await page.locator('body').getAttribute('data-escaped')).toBeNull();
   await thread.getByRole('button', { name: 'Expand Sample recording' }).click();
   const videoViewer = page.getByRole('dialog', { name: 'Sample recording' });
   await expect(videoViewer.locator('video[controls]')).toHaveAttribute('src', `${host}/video.mp4`);
@@ -1038,7 +1058,8 @@ test('renders Messenger webhook images, history videos and document cards', asyn
   await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 70, y, id: 0 }] });
   await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect(videoViewer).toBeVisible();
-  await videoViewer.getByRole('button', { name: 'Previous media' }).click();
+  await expect(videoViewer.getByRole('button', { name: 'Previous media', includeHidden: true })).toBeHidden();
+  await videoViewer.getByRole('button', { name: 'View Sample screenshot (1)' }).click();
   await expect(imageViewer).toBeVisible();
   await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await touch.detach();

@@ -107,7 +107,7 @@ export function MediaViewerImage({ attachment, onStep, onClose }: {
           if (event.pointerType === "touch" && isFit && start && !start.pinched) {
             const x = event.clientX - start.x;
             const y = event.clientY - start.y;
-            if (Math.abs(x) > 45 && Math.abs(x) > Math.abs(y)) onStep(x < 0 ? 1 : -1);
+            if (Math.abs(x) > 50 && Math.abs(x) > Math.abs(y)) onStep(x < 0 ? 1 : -1);
             else if (start.backdrop && Math.hypot(x, y) < 8) onClose();
           }
         }}
